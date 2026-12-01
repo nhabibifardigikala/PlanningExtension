@@ -2,7 +2,7 @@
 (() => {
   const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbxrsZ8HRgA8Fo0nf4m0Tih6yrWCMMev1i3EAQ_7bSzdrnJ-yugYyFqQYjuTASxl2b9-qA/exec';
   const STORE_URL='digiexpress.datasets.reader.url';
-  const STORE_KEY='digiexpress.datasets.reader.apiKey';
+  const STORE_AUTH='digiexpress.datasets.reader.credentials.v1';
   const GID = {
     '1245285167':'Shipping Network',
     '1506524187':'Shipping Network TD',
@@ -14,18 +14,40 @@
     '0':'Distribution Centers (LG)',
     '5458246':'DC Capacity (LG)',
     '45715641':'Flex MidMile TS',
-    '1715952535':'Flex Hub TS'
+    '1715952535':'Flex Hub TS',
+    "1959827784": "DK OTD (LG)",
+    "498940059": "FlexHubMapper",
+    "248866532": "Time Slot",
+    "1022727509": "Time Scope ",
+    "576941386": "hubs",
+    "800339011": "new FlexHubMapper",
+    "2026111804": "تعریف پلیگان پیکاپ",
+    "2026111501": "تعریف سایر نتورک‌ها",
+    "849770664": "تعریف نتورک گنجه",
+    "2026111803": "تعریف پوینت",
+    "1660653046": "Rejected Shipments",
+    "717123701": "Delivery Polygons",
+    "1147466760": "DC PIC",
+    "1228552786": "DC Capacity (Flex)",
+    "557843480": "End DC Capacity (LG)",
+    "45907415": "FC Duration",
+    "418035675": "Time Scope (DS)",
+    "165197274": "Network",
+    "246255333": "Hub Network Crud_2",
+    "2134268245": "Disturibtion Center (LG)",
+    "651626847": "DC TIME SCOPE (LG)"
   };
   const CORE=['Shipping Network','Shipping Network TD','Shipping Network Cap','new Shipping Point (DS)','Shipping Point TS (DS)','Shipping Point Cap','Pick-up Polygons'];
   const EXTRA=['Distribution Centers (LG)','DC Capacity (LG)','Flex MidMile TS','Flex Hub TS'];
-  let url=localStorage.getItem(STORE_URL)||DEFAULT_URL, apiKey=localStorage.getItem(STORE_KEY)||'', counter=0, busy=false;
+  let url=localStorage.getItem(STORE_URL)||DEFAULT_URL, apiKey='', counter=0, busy=false;
+  let authorizedSheets=[];
   const cache=new Map();
   const $=id=>document.getElementById(id);
   const valid=u=>/^https:\/\/script\.google\.com\/macros\/s\/[^/?#]+\/exec\/?$/i.test(u);
   const fail=e=>e instanceof Error?e:new Error(String(e));
   function config(){
     if(!valid(url))throw Error('آدرس Reader باید HTTPS و منتهی به /exec باشد.');
-    if(apiKey.length<32)throw Error('ابتدا از بخش تنظیمات، کلید DATASETS_API_KEY را وارد کنید.');
+    if(apiKey.length<32)throw Error('اتصال احراز هویت نشده؛ کلید را فقط یک‌بار در تنظیمات ثبت کنید.');
     return {url,apiKey};
   }
   function bridge(method,args,timeoutMs=90000){return new Promise((resolve,reject)=>{
@@ -58,46 +80,104 @@
     }
     let value=test(clauses[0]);for(let i=1;i<clauses.length;i+=2)value=clauses[i].toLowerCase()==='and'?(value&&test(clauses[i+1])):(value||test(clauses[i+1]));return value;
   }
+  // The API filters and projects rows server-side; no full workbook pages cross the bridge.
+  async function readProjectedByName(name,columns,condition){
+    const id=[url,name,columns.join(','),condition||''].join('|');
+    if(!cache.has(id))cache.set(id,(async()=>{
+      let offset=0, iterations=0;
+      const rows=[];
+      while(true){
+        const d=await call('readProjected',{sheetName:name,columns,condition:condition||'',offset});
+        if(!Array.isArray(d.rows))throw Error('Reader v1.1 readProjected returned invalid rows for '+name);
+        for(const values of d.rows)rows.push({c:values.map(value=>({v:value,f:value}))});
+        if(!d.hasMore)return rows;
+        if(!Number.isSafeInteger(d.nextOffset)||d.nextOffset<=offset)throw Error('Reader cursor did not advance for '+name);
+        offset=d.nextOffset;
+        if(++iterations>1000)throw Error('Reader pagination guard exceeded for '+name);
+      }
+    })().catch(e=>{cache.delete(id);throw e;}));
+    return cache.get(id);
+  }
   async function readSheet(gid,columns,condition){
     const name=GID[String(gid)];if(!name)throw Error('Reader source not configured: '+gid);
-    const id=url+'|'+name;
-    if(!cache.has(id))cache.set(id,(async()=>{
-      const rows=[];let headers=null,page=1;
-      while(true){
-        const d=await call('readPage',{sheetName:name,page,pageSize:500});
-        if(!headers)headers=d.headers||[];
-        if(!Array.isArray(d.rows))throw Error('Invalid Reader rows in '+name);
-        rows.push(...d.rows);
-        if(!d.hasMore)break;
-        if(page>=1000)throw Error('Reader pagination limit exceeded: '+name);
-        page++;
+    return readProjectedByName(name,columns,condition);
+  }
+  async function restoreSaved(){
+    try{
+      const record=await bridge('storage.local.get',{keys:[STORE_AUTH]});
+      const credentials=record?.[STORE_AUTH];
+      if(credentials&&valid(credentials.url)&&typeof credentials.apiKey==='string'&&credentials.apiKey.length>=32){
+        url=credentials.url;apiKey=credentials.apiKey;return true;
       }
-      return {headers,rows};
-    })().catch(e=>{cache.delete(id);throw e;}));
-    const data=await cache.get(id);
-    const indexes=columns.map(columnIndex);
-    return data.rows.filter(row=>matches(row,condition)).map(row=>({c:indexes.map(i=>{const value=row[i]??'';return {v:value,f:value};})}));
+    }catch(e){console.warn('Reader credentials could not be restored from extension storage',e);}
+    return false;
+  }
+  async function storeSaved(){
+    await bridge('storage.local.set',{items:{[STORE_AUTH]:{url,apiKey}}});
+    localStorage.setItem(STORE_URL,url);
+  }
+  async function clearSaved(){await bridge('storage.local.remove',{keys:[STORE_AUTH]});apiKey='';cache.clear();}
+  function describeAvailable(){return authorizedSheets.slice();}
+  async function readByName(name,columns,condition){
+    if(!authorizedSheets.includes(name))throw Error('تب در Reader موجود یا مجاز نیست: '+name);
+    const gid=Object.keys(GID).find(k=>GID[k]===name);
+    if(gid)return readSheet(gid,columns,condition);
+    // Other workbook tabs are addressable by name, without pre-loading all of them.
+    return readNamed(name,columns,condition);
+  }
+  async function readNamed(name,columns,condition){
+    return readProjectedByName(name,columns,condition);
+  }
+  async function listAvailable(){
+    const r=await call('listSheets');
+    authorizedSheets=(r.sheets||[]).map(s=>s.name).filter(Boolean);
+    return r.sheets||[];
   }
   function isConfigured(){return !!apiKey&&valid(url);}
-  function initSettings({onConnect}={}){
+  async function initSettings({onConnect}={}){
     const u=$('ds-settings-url'),k=$('ds-settings-key'),status=$('ds-settings-status');
-    u.value=url;k.value=apiKey;
-    const setStatus=text=>{status.textContent=text;};
-    const capture=()=>{url=u.value.trim();apiKey=k.value;};
+    const list=$('ds-settings-sheets');
+    const setStatus=message=>{status.textContent=message;};
+    const capture=()=>{url=u.value.trim();if(k.value)apiKey=k.value;};
+    function showSheets(sheets){
+      if(!list)return;
+      list.replaceChildren();
+      const caption=document.createElement('p');
+      caption.textContent=`${sheets.length} تب در Reader در دسترس است؛ هر تب فقط هنگام نیاز خوانده می‌شود.`;
+      list.append(caption);
+      const details=document.createElement('details');
+      const summary=document.createElement('summary');summary.textContent='نمایش فهرست تب‌های مجاز';details.append(summary);
+      const names=document.createElement('p');names.dir='auto';
+      names.textContent=sheets.map(x=>`${x.name} (${x.rows} ردیف)`).join('، ');
+      details.append(names);list.append(details);
+    }
+    async function verify(){
+      const sheets=await listAvailable();showSheets(sheets);
+      const missing=CORE.filter(x=>!authorizedSheets.includes(x));
+      setStatus(missing.length?`اتصال برقرار است؛ ${sheets.length} تب قابل خواندن است. تب‌های اصلی ناموجود: ${missing.join('، ')}`:`✓ اتصال برقرار است؛ ${sheets.length} تب قابل خواندن است.`);
+      return sheets;
+    }
     $('ds-settings-test').addEventListener('click',async()=>{
-      capture();setStatus('در حال بررسی API و تب‌های مجاز…');
-      try{const r=await call('listSheets');const names=new Set((r.sheets||[]).map(s=>s.name));const missing=[...CORE,...EXTRA].filter(x=>!names.has(x));const required=CORE.filter(x=>!names.has(x));
-        setStatus((required.length?'تب‌های اصلی ناموجود یا غیرمجاز: '+required.join('، '):'✓ اتصال برقرار است؛ هفت تب اصلی مجاز هستند.')+(missing.filter(x=>!CORE.includes(x)).length?'\nتب‌های تکمیلی Network (برای تمام جزئیات): '+missing.filter(x=>!CORE.includes(x)).join('، '):''));
-      }catch(e){setStatus('اتصال ناموفق: '+e.message);}
+      capture();setStatus('در حال بررسی اتصال و فهرست تمام تب‌ها…');
+      try{await verify();}catch(e){setStatus('اتصال ناموفق: '+e.message);}
     });
     $('ds-settings-apply').addEventListener('click',async()=>{
-      if(busy)return;busy=true;capture();setStatus('در حال اعتبارسنجی اتصال…');
-      try{const r=await call('listSheets');const names=new Set((r.sheets||[]).map(s=>s.name)),missing=CORE.filter(n=>!names.has(n));
-        if(missing.length)throw Error('تب‌های ضروری Reader در دسترس نیستند: '+missing.join('، '));
-        localStorage.setItem(STORE_URL,url);localStorage.setItem(STORE_KEY,apiKey);cache.clear();setStatus('اتصال ذخیره شد؛ در بازدیدهای بعدی خودکار برقرار می‌شود. در حال بارگذاری Network و Point…');onConnect?.();
-      }catch(e){setStatus('ذخیره انجام نشد: '+e.message);}finally{busy=false;}
+      if(busy)return;busy=true;capture();setStatus('در حال بررسی و ثبت اتصال در اکستنشن…');
+      try{
+        await verify();await storeSaved();cache.clear();
+        setStatus(`اتصال به‌صورت ماندگار در اکستنشن ذخیره شد؛ ${authorizedSheets.length} تب در دسترس است. در حال بارگذاری…`);
+        onConnect?.();
+      }catch(e){setStatus('اتصال ذخیره نشد: '+e.message);}finally{busy=false;}
     });
-    $('ds-settings-clear').addEventListener('click',()=>{if(!confirm('اتصال ذخیره‌شده از این مرورگر پاک شود؟'))return;apiKey='';k.value='';localStorage.removeItem(STORE_KEY);cache.clear();setStatus('اتصال ذخیره‌شده از این مرورگر حذف شد.');});
+    $('ds-settings-clear').addEventListener('click',async()=>{
+      try{await clearSaved();k.value='';authorizedSheets=[];showSheets([]);setStatus('اطلاعات اتصال ذخیره‌شده از اکستنشن پاک شد.');}
+      catch(e){setStatus('پاک‌کردن اتصال ناموفق بود: '+e.message);}
+    });
+    await restoreSaved();u.value=url;k.value=apiKey;
+    if(isConfigured()){
+      setStatus('اتصال قبلی از حافظه اکستنشن بازیابی شد.');
+      try{await verify();}catch(e){setStatus('کلید ذخیره‌شده بازیابی شد ولی اتصال فعلاً پاسخ نداد: '+e.message);}
+    }else setStatus('برای فعال‌سازی اولیه، کلید را یک‌بار ثبت کنید؛ پس از آن با Refresh پاک نمی‌شود.');
   }
-  window.DXDataSets={config,call,readSheet,isConfigured,initSettings};
+  window.DXDataSets={config,call,readSheet,readByName,listAvailable,describeAvailable,isConfigured,initSettings};
 })();
