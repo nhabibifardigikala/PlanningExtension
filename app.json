@@ -1,11 +1,11 @@
 {
-  "configVersion": 565,
+  "configVersion": 566,
   "minEngineVersion": "13.0.0",
   "app": {
     "name": "Digiexpress",
-    "subtitle": "Planning Suite · Config 565",
+    "subtitle": "Planning Suite · Config 566",
     "logoUrl": "icons/logo.png?v=518",
-    "configVersion": 565
+    "configVersion": 566
   },
   "theme": "theme.json?v=518",
   "settings": "settings.json?v=518",
@@ -483,7 +483,7 @@
       "subtitle": "Shipping network overview",
       "accessControl": "column",
       "description": "Network / Point overview and Route Engine Log with private DataSets Reader API resolution.",
-      "externalUrl": "https://nhabibifardigikala.github.io/PlanningExtension/network-overview/index.html?v=565",
+      "externalUrl": "https://nhabibifardigikala.github.io/PlanningExtension/network-overview/index.html?v=566",
       "category": "network",
       "output": {
         "type": "none"
