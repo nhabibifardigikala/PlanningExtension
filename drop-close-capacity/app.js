@@ -166,17 +166,66 @@ function processActive(){return activeMode==='point'?processPoint():processNetwo
 $('networkFile').onchange=async()=>{try{const f=$('networkFile').files[0];if(!f)return;$('networkFileName').textContent=f.name;const rows=f.name.toLowerCase().endsWith('.csv')?csvRows(await f.text()):await XlsxReader.read(await f.arrayBuffer());importedNetwork=parseNetwork(rows);renderState(null)}catch(e){importedNetwork=[];$('networkFileName').textContent='خطا: '+e.message;renderState(null)}};
 $('pointFile').onchange=async()=>{try{const f=$('pointFile').files[0];if(!f)return;$('pointFileName').textContent=f.name;const rows=f.name.toLowerCase().endsWith('.csv')?csvRows(await f.text()):await XlsxReader.read(await f.arrayBuffer());importedPoint=parsePoint(rows);renderState(null)}catch(e){importedPoint=[];$('pointFileName').textContent='خطا: '+e.message;renderState(null)}};
 $('manualAdd').onclick=()=>{try{importedNetwork.push(makeNetworkItem($('network').value,$('from').value,$('to').value,$('time').value,'manual-'+(importedNetwork.length+1)));$('manualStatus').textContent='به صف اضافه شد';renderState(null)}catch(e){$('manualStatus').textContent=e.message}};
-$('start').onclick=async()=>{try{if(processing)return;const items=imported();if(!items.length)throw Error(activeMode==='point'?'ابتدا فایل Shipping Point را انتخاب کنید.':'ابتدا ورودی دستی یا Excel اضافه کنید.');const old=await getState();if(old&&['running','paused'].includes(old.state)&&!confirm('صف قبلی این بخش جایگزین شود؟'))return;if(!confirm(`عملیات Close برای ${items.length} مورد شروع شود؟`))return;const j={items:structuredClone(items),index:0,state:'running',log:[],started:new Date().toISOString(),message:'شروع صف'};await saveState(j);processActive()}catch(e){setStatus(e.message)}};
+$('start').onclick=async()=>{try{if(processing||cleaning)return;const items=imported();if(!items.length)throw Error(activeMode==='point'?'ابتدا فایل Shipping Point را انتخاب کنید.':'ابتدا ورودی دستی یا Excel اضافه کنید.');const old=await getState();if(old&&['running','paused'].includes(old.state)&&!confirm('صف قبلی این بخش جایگزین شود؟'))return;if(!confirm(`عملیات Close برای ${items.length} مورد شروع شود؟`))return;const j={items:structuredClone(items),index:0,state:'running',log:[],started:new Date().toISOString(),message:'شروع صف'};await saveState(j);processActive()}catch(e){setStatus(e.message)}};
 $('pause').onclick=async()=>{pauseRequested=true;const j=await getState();if(j){j.state='paused';j.message='درخواست توقف ثبت شد؛ پس از مرحله جاری متوقف می‌شود.';await saveState(j)}};
-$('resume').onclick=async()=>{if(processing)return;const j=await getState();if(!j||!['paused','running'].includes(j.state))return;j.state='running';j.message='در حال ادامه صف…';await saveState(j);pauseRequested=false;processActive()};
+$('resume').onclick=async()=>{if(processing||cleaning)return;const j=await getState();if(!j||!['paused','running'].includes(j.state))return;j.state='running';j.message='در حال ادامه صف…';await saveState(j);pauseRequested=false;processActive()};
 $('cancel').onclick=async()=>{const j=await getState();if(!j||!confirm('صف لغو شود؟'))return;cancelRequested=true;j.state='cancelled';j.message='صف لغو شد.';await saveState(j);if(currentSession)await closeSession(currentSession);currentSession=''};
-$('clear').onclick=async()=>{if(processing)return;const j=await getState();if(j?.state==='running')return alert('ابتدا صف را متوقف کنید.');if(confirm('اطلاعات صف این بخش پاک شود؟')){await clearState();if(activeMode==='point')importedPoint=[];else importedNetwork=[];renderState(null)}};
+// The two cleanup actions are independent; neither sends Close requests.
+function terminalItem(x){return ['done','finished','cancelled'].includes(x.status)}
+function pendingItems(j){return (j?.items||[]).filter((x,i)=>i>=Number(j?.index||0)&&!terminalItem(x))}
+function preservePendingNetworkIds(j){
+  for(const x of pendingItems(j)){
+    if(x.pendingId)continue;
+    const last=(j.log||[]).filter(e=>e.network===x.network&&e.from===x.from&&e.to===x.to&&e.result==='failed').at(-1);
+    if(last?.id&&!(x.closedIds||[]).includes(last.id))x.pendingId=last.id;
+  }
+}
+function replaceImported(mode,items){if(mode==='point')importedPoint=items;else importedNetwork=items}
+function resetQueueInput(mode){
+  const file=$(mode==='point'?'pointFile':'networkFile');file.value='';
+  $(mode==='point'?'pointFileName':'networkFileName').textContent='فایلی انتخاب نشده است';
+  if(mode==='network')$('manualStatus').textContent='';
+}
+let cleaning=false;
+async function cleanup(mode,kind){
+  if(processing||cleaning)return alert('ابتدا صف را متوقف کنید و تا پایان مرحله جاری صبر کنید.');
+  cleaning=true;
+  try{
+    const j=await getState(mode);
+    if(processing||j?.state==='running')return alert('ابتدا صف را متوقف کنید و تا پایان مرحله جاری صبر کنید.');
+    if(!confirm(kind==='queue'?'تمام موارد در انتظار این بخش پاک شوند؟ سوابق اجرا حفظ می‌شوند.':'سوابق اجرا و گزارش CSV این بخش پاک شوند؟ صف انتظار حفظ می‌شود.'))return;
+    if(j&&mode==='network')preservePendingNetworkIds(j);
+    if(kind==='queue'){
+      if(pendingItems(j).some(x=>x.pendingId))return alert('یک Close تأیید نشده وجود دارد. ابتدا وضعیت آن را بررسی و با ادامه صف تأیید کنید.');
+      if(j){
+        const retained=(j.items||[]).filter((x,i)=>i<Number(j.index||0)||terminalItem(x)||(x.closedIds||[]).length||Number(x.completed||0)>0);
+        j.items=retained.map(x=>terminalItem(x)?x:{...x,status:'cancelled',message:'باقی‌مانده صف پاک شد؛ نتیجه اجراهای قبلی حفظ شد.'});
+        j.index=j.items.length;j.state='finished';j.message='صف انتظار پاک شد؛ سوابق اجرا حفظ شدند.';
+        await saveState(j,mode);
+      }
+      replaceImported(mode,[]);resetQueueInput(mode);
+      if(mode===activeMode)renderState(j);
+    }else{
+      if(!j){if(mode===activeMode)setStatus('سابقه‌ای برای پاک کردن وجود ندارد.');return;}
+      const remaining=pendingItems(j);
+      const draft=(mode==='point'?importedPoint:importedNetwork).filter(x=>!terminalItem(x));
+      replaceImported(mode,draft);
+      j.items=remaining;j.index=0;j.log=[];j.state=remaining.length?'paused':'finished';
+      j.message='سوابق اجرا پاک شدند؛ صف انتظار حفظ شد.';
+      // Keep closedIds and pendingId in unfinished tasks for safe resumption.
+      await saveState(j,mode);
+      if(mode===activeMode)renderState(j);
+    }
+  }catch(e){setStatus(String(e.message||e))}finally{cleaning=false}
+}
+$('clear').onclick=()=>cleanup(activeMode,'queue');
+$('clearHistory').onclick=()=>cleanup(activeMode,'history');
 
 async function switchMode(mode){if(processing){alert('در زمان اجرای عملیات نمی‌توان نوع عملیات را تغییر داد.');return}activeMode=mode;document.querySelectorAll('.mode-tab').forEach(x=>x.classList.toggle('active',x.dataset.mode===mode));$('networkMode').classList.toggle('active',mode==='network');$('pointMode').classList.toggle('active',mode==='point');$('networkTemplate').style.display=mode==='network'?'inline-flex':'none';$('pointTemplate').style.display=mode==='point'?'inline-flex':'none';$('activeModeLabel').textContent=mode==='point'?'Shipping Point':'Shipping Network';$('queueHint').textContent=mode==='point'?'فیلترها بر اساس Point ID، Type، Date و Time Scope اعمال می‌شوند.':'آخرین وضعیت صف به‌صورت خودکار ذخیره می‌شود.';const j=await getState(mode);renderState(j)}
 document.querySelectorAll('.mode-tab').forEach(btn=>btn.addEventListener('click',()=>switchMode(btn.dataset.mode)));
 document.querySelectorAll('.tab[data-tab]').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.tab[data-tab]').forEach(x=>x.classList.toggle('active',x===btn));$('manualPane').classList.toggle('active',btn.dataset.tab==='manual');$('excelPane').classList.toggle('active',btn.dataset.tab==='excel')}));
 function applyTheme(theme){document.documentElement.dataset.theme=theme==='dark'?'dark':'light'}
 window.addEventListener('message',e=>{if(e.data?.type==='DIGIEXPRESS_THEME')applyTheme(e.data.theme)});try{parent.postMessage({type:'DIGIEXPRESS_THEME_REQUEST'},'*')}catch(_){}
-(async()=>{const n=await getState('network');if(n?.state==='running'){n.state='paused';n.message='Previous run interrupted; verify last action before resuming.';await saveState(n,'network');}if(n?.items?.length)importedNetwork=n.items.map(x=>({...x}));const p=await getState('point');if(p?.state==='running'){p.state='paused';p.message='Previous run interrupted; verify last action before resuming.';await saveState(p,'point');}if(p?.items?.length)importedPoint=p.items.map(x=>({...x}));await switchMode('network')})().catch(e=>setStatus(e.message));
+(async()=>{const n=await getState('network');if(n?.state==='running'){n.state='paused';n.message='Previous run interrupted; verify last action before resuming.';await saveState(n,'network');}if(n?.items?.length)importedNetwork=pendingItems(n).map(x=>({...x}));const p=await getState('point');if(p?.state==='running'){p.state='paused';p.message='Previous run interrupted; verify last action before resuming.';await saveState(p,'point');}if(p?.items?.length)importedPoint=pendingItems(p).map(x=>({...x}));await switchMode('network')})().catch(e=>setStatus(e.message));
 
 $('report').onclick=async()=>{try{const j=await getState();if(!j)throw Error('No report available');const point=activeMode==='point';const keys=point?['shippingPointId','date','timeScope','types','sourceRow','id','result','time','message']:['network','from','to','scope','sourceRow','id','result','time','message'];const rows=[keys,...(j.log||[]).map(e=>keys.map(k=>e[k]??''))];const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');const u=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download=`close-cap-${activeMode}-report.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(u),3000);}catch(e){setStatus(e.message)}};
