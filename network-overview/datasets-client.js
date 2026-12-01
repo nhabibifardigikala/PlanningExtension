@@ -2,6 +2,7 @@
 (() => {
   const DEFAULT_URL = 'https://script.google.com/macros/s/AKfycbxrsZ8HRgA8Fo0nf4m0Tih6yrWCMMev1i3EAQ_7bSzdrnJ-yugYyFqQYjuTASxl2b9-qA/exec';
   const STORE_URL='digiexpress.datasets.reader.url';
+  const STORE_KEY='digiexpress.datasets.reader.apiKey';
   const GID = {
     '1245285167':'Shipping Network',
     '1506524187':'Shipping Network TD',
@@ -17,7 +18,7 @@
   };
   const CORE=['Shipping Network','Shipping Network TD','Shipping Network Cap','new Shipping Point (DS)','Shipping Point TS (DS)','Shipping Point Cap','Pick-up Polygons'];
   const EXTRA=['Distribution Centers (LG)','DC Capacity (LG)','Flex MidMile TS','Flex Hub TS'];
-  let url=localStorage.getItem(STORE_URL)||DEFAULT_URL, apiKey='', counter=0, busy=false;
+  let url=localStorage.getItem(STORE_URL)||DEFAULT_URL, apiKey=localStorage.getItem(STORE_KEY)||'', counter=0, busy=false;
   const cache=new Map();
   const $=id=>document.getElementById(id);
   const valid=u=>/^https:\/\/script\.google\.com\/macros\/s\/[^/?#]+\/exec\/?$/i.test(u);
@@ -80,7 +81,7 @@
   function isConfigured(){return !!apiKey&&valid(url);}
   function initSettings({onConnect}={}){
     const u=$('ds-settings-url'),k=$('ds-settings-key'),status=$('ds-settings-status');
-    u.value=url;
+    u.value=url;k.value=apiKey;
     const setStatus=text=>{status.textContent=text;};
     const capture=()=>{url=u.value.trim();apiKey=k.value;};
     $('ds-settings-test').addEventListener('click',async()=>{
@@ -93,10 +94,10 @@
       if(busy)return;busy=true;capture();setStatus('در حال اعتبارسنجی اتصال…');
       try{const r=await call('listSheets');const names=new Set((r.sheets||[]).map(s=>s.name)),missing=CORE.filter(n=>!names.has(n));
         if(missing.length)throw Error('تب‌های ضروری Reader در دسترس نیستند: '+missing.join('، '));
-        localStorage.setItem(STORE_URL,url);cache.clear();setStatus('اتصال ثبت شد. در حال بارگذاری Network و Point…');onConnect?.();
+        localStorage.setItem(STORE_URL,url);localStorage.setItem(STORE_KEY,apiKey);cache.clear();setStatus('اتصال ذخیره شد؛ در بازدیدهای بعدی خودکار برقرار می‌شود. در حال بارگذاری Network و Point…');onConnect?.();
       }catch(e){setStatus('ذخیره انجام نشد: '+e.message);}finally{busy=false;}
     });
-    $('ds-settings-clear').addEventListener('click',()=>{apiKey='';k.value='';cache.clear();setStatus('کلید از حافظه صفحه پاک شد.');});
+    $('ds-settings-clear').addEventListener('click',()=>{if(!confirm('اتصال ذخیره‌شده از این مرورگر پاک شود؟'))return;apiKey='';k.value='';localStorage.removeItem(STORE_KEY);cache.clear();setStatus('اتصال ذخیره‌شده از این مرورگر حذف شد.');});
   }
   window.DXDataSets={config,call,readSheet,isConfigured,initSettings};
 })();

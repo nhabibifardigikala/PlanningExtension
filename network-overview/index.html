@@ -436,14 +436,14 @@ body { padding-left: 68px; }
 <input id="ds-settings-url" type="url" dir="ltr" autocomplete="off" spellcheck="false" style="width:100%;max-width:100%;margin-bottom:12px"/>
 <label for="ds-settings-key">کلید API</label>
 <input id="ds-settings-key" type="password" dir="ltr" autocomplete="off" spellcheck="false" placeholder="DATASETS_API_KEY" style="width:100%;max-width:100%;margin-bottom:8px"/>
-<p class="log-note">آدرس اتصال در مرورگر ذخیره می‌شود؛ کلید API فقط در حافظه همین صفحه نگه داشته می‌شود و با بستن یا Refresh کردن صفحه باید دوباره وارد شود. کلید را در GitHub یا URL منتشر نکنید.</p>
-<div class="log-actions"><button type="button" class="button" id="ds-settings-test">تست اتصال و تب‌ها</button><button type="button" class="button" id="ds-settings-apply">ذخیره و بارگذاری مجدد اطلاعات</button><button type="button" class="button" id="ds-settings-clear">پاک‌کردن کلید</button></div>
+<p class="log-note">آدرس اتصال در مرورگر ذخیره می‌شود؛ کلید را فقط یک بار وارد کنید؛ اتصال در همین مرورگر ذخیره می‌شود و با Refresh یا بازکردن مجدد، خودکار فعال است. از این گزینه فقط روی دستگاه مورد اعتماد استفاده کنید و در رایانه مشترک، «حذف اتصال ذخیره‌شده» را بزنید. کلید را در GitHub یا URL منتشر نکنید.</p>
+<div class="log-actions"><button type="button" class="button" id="ds-settings-test">تست اتصال و تب‌ها</button><button type="button" class="button" id="ds-settings-apply">ذخیره و بارگذاری مجدد اطلاعات</button><button type="button" class="button" id="ds-settings-clear">حذف اتصال ذخیره‌شده</button></div>
 <p id="ds-settings-status" role="status" style="white-space:pre-wrap"></p>
 <details><summary>تب‌های موردنیاز</summary><p class="log-note">تب‌های اصلی: Shipping Network، Shipping Network TD، Shipping Network Cap، new Shipping Point (DS)، Shipping Point TS (DS)، Shipping Point Cap، Pick-up Polygons. برای LG ID و LG Reserve و زمان‌بندی Hub/MidMile باید Distribution Centers (LG)، DC Capacity (LG)، Flex MidMile TS و Flex Hub TS نیز در DATASETS_ALLOWED_SHEETS مجاز باشند.</p></details>
 </section></div>
 <div id="route-log-view" role="tabpanel" aria-labelledby="tab-route-log" hidden><section class="log-card"><h2>Route Engine Log</h2><p class="log-note">تحلیل فارسی لاگ مسیریابی و تطبیق شناسه‌ها با DataSets</p><label for="route-log-reference">Reference</label><input id="route-log-reference" dir="ltr" placeholder="Log reference"/><div class="log-actions"><button class="button" id="route-log-ref-check" type="button">بررسی رفرنس</button></div><p class="log-note">دریافت مستقیم با رفرنس نیازمند اتصال به منبع لاگ است.</p><p class="log-note">اتصال DataSets از طریق بخش تنظیمات (آیکون چرخ‌دنده) برای هر سه بخش مشترک است.</p><label for="route-log-input">متن لاگ</label><textarea id="route-log-input" spellcheck="false" placeholder="Paste Route Engine Process Dump…"></textarea><div class="log-actions"><button class="button" id="route-log-run" type="button">تحلیل لاگ</button><button class="button" id="route-log-clear" type="button">پاک کردن</button></div><p id="route-log-message" role="status"></p></section><div id="route-log-output"></div></div></main>
-<script src="datasets-client.js?v=567"></script>
-<script src="route-engine-log.js?v=567"></script>
+<script src="datasets-client.js?v=568"></script>
+<script src="route-engine-log.js?v=568"></script>
 <script>
   "use strict";
 
