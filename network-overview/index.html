@@ -1664,7 +1664,7 @@ body { padding-left: 68px; }
   pointInput.addEventListener('compositionend',suggestPoint);pointInput.addEventListener('focus',()=>{if(!pointField.selected)suggestPoint()});pointInput.addEventListener('blur',()=>close(pointField));
   pointInput.addEventListener('keydown',e=>{if(e.isComposing)return;if(e.key==='Escape'){close(pointField);return;}if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!normalize(pointInput.value))return;e.preventDefault();if(pointField.menu.hidden){suggestPoint();return;}const n=pointField.options.length;if(n)highlight(pointField,(pointField.active+(e.key==='ArrowDown'?1:-1)+n)%n,true);}else if(e.key==='Enter'&&!pointField.menu.hidden&&pointField.active>=0){e.preventDefault();choosePoint(pointField.options[pointField.active]);}});
   pointField.list.addEventListener('pointerdown',e=>e.preventDefault());pointField.list.addEventListener('click',e=>{const li=e.target.closest('[role=option]');if(li)choosePoint(pointField.options[Number(li.dataset.index)]);});pointField.clear.addEventListener('click',()=>{pointInput.value='';pointInput.dispatchEvent(new Event('input'));pointInput.focus();});
-  const pointState={loaded:false,loading:false,points:[],scopes:new Map(),caps:new Map(),selected:null,scope:null,sort:0,ascending:false};
+  const pointState={loaded:false,loading:false,points:[],scopes:new Map(),caps:new Map(),selected:null,scope:null,sort:0,ascending:false,scopesLoaded:false,capsLoaded:false,scopesLoading:false,capsLoading:false,scopesError:'',capsError:'',detailGeneration:0};
   const pointKey=v=>String(v??'').normalize('NFKC').toLowerCase().replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[\u200c\u200d\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,' ').replace(/\s+/g,' ').trim();
   const pointActive=v=>/^(1|true|yes)$/i.test(v)?'1':/^(0|false|no)$/i.test(v)?'0':'?';
   const pointActiveLabel=v=>({'1':'Active','0':'Inactive','?':'Unknown'})[pointActive(v)];
@@ -1672,11 +1672,63 @@ body { padding-left: 68px; }
   function pointIndex(records){const m=new Map();for(const r of records){const k=pointKey(r[1]);if(!k)continue;if(!m.has(k))m.set(k,[]);m.get(k).push(r)}return m;}
   function pointOptions(id,values){const el=byId(id),old=el.value;el.replaceChildren(new Option('All',''),...[...new Set(values.filter(Boolean))].sort(collator.compare).map(v=>new Option(v,v)));if([...el.options].some(o=>o.value===old))el.value=old;}
   function pointRow(body,values,click,selected){const tr=document.createElement('tr');for(const value of values){const td=document.createElement('td');td.textContent=value??'';td.dir='auto';tr.append(td)}if(click){tr.tabIndex=0;tr.setAttribute('aria-selected',String(!!selected));tr.addEventListener('click',click);tr.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();click()}})}body.append(tr);}
-  function renderPointDetails(){const p=pointState.selected,scopeBody=byId('point-scopes'),capBody=byId('point-capacity');scopeBody.replaceChildren();capBody.replaceChildren();byId('point-selected').textContent=p?.[1]||'';if(!p){byId('point-scope-message').textContent='Select a shipping point to view its time scopes.';byId('point-cap-message').textContent='Select a shipping point to view its capacity.';return;}const k=pointKey(p[1]),scopes=pointState.scopes.get(k)||[],caps=pointState.caps.get(k)||[];for(const r of scopes)pointRow(scopeBody,[r[1],r[2],r[3],pointActiveLabel(r[4])],()=>{const key=pointKey(r[3]);pointState.scope=pointState.scope===key?null:key;renderPointDetails()},pointState.scope===pointKey(r[3]));byId('point-scope-message').textContent=scopes.length?`${scopes.length} time scopes · select a row to filter capacity by Type`:'No time scopes for this point.';const filtered=caps.filter(r=>!pointState.scope||pointKey(r[2])===pointState.scope);filtered.sort((a,b)=>(capacityDay(b[3])??0)-(capacityDay(a[3])??0));for(const r of filtered)pointRow(capBody,[r[1],r[2],r[3],r[4],r[5],r[6],r[7],pointActiveLabel(r[9]),pointActiveLabel(r[10]),r[11],r[12]]);sortCapacity('point-capacity');byId('point-cap-message').textContent=filtered.length?`${filtered.length} capacity records`:'No matching capacity records.';}
+  // The Point master list must not wait for the slower Time Scope and Capacity tables.
+  // Detail tables load on first selection and are shared across all subsequent selections.
+  async function ensurePointDetailDatasets(){
+    if(!pointState.selected)return;
+    const generation=pointState.detailGeneration;
+    if(!pointState.scopesLoaded&&!pointState.scopesLoading&&!pointState.scopesError){
+      pointState.scopesLoading=true;pointState.scopesError='';
+      readSheet('829821463',['A','B','C','D','E'],'B is not null')
+        .then(rows=>{if(generation!==pointState.detailGeneration)return;pointState.scopes=pointIndex(rows.map(r=>Array.from({length:5},(_,i)=>cellText(r,i))));pointState.scopesLoaded=true;})
+        .catch(error=>{if(generation===pointState.detailGeneration)pointState.scopesError=error.message;})
+        .finally(()=>{if(generation===pointState.detailGeneration){pointState.scopesLoading=false;renderPointDetails();}});
+    }
+    if(!pointState.capsLoaded&&!pointState.capsLoading&&!pointState.capsError){
+      pointState.capsLoading=true;pointState.capsError='';
+      readSheet('1284094856',['A','B','C','D','E','F','G','H','I','J','K','L','M'],'B is not null')
+        .then(rows=>{if(generation!==pointState.detailGeneration)return;pointState.caps=pointIndex(rows.map(r=>Array.from({length:13},(_,i)=>cellText(r,i))));pointState.capsLoaded=true;})
+        .catch(error=>{if(generation===pointState.detailGeneration)pointState.capsError=error.message;})
+        .finally(()=>{if(generation===pointState.detailGeneration){pointState.capsLoading=false;renderPointDetails();}});
+    }
+  }
+  function renderPointDetails(){
+    const p=pointState.selected,scopeBody=byId('point-scopes'),capBody=byId('point-capacity');
+    scopeBody.replaceChildren();capBody.replaceChildren();byId('point-selected').textContent=p?.[1]||'';
+    if(!p){byId('point-scope-message').textContent='Select a shipping point to view its time scopes.';byId('point-cap-message').textContent='Select a shipping point to view its capacity.';return;}
+    ensurePointDetailDatasets();
+    const k=pointKey(p[1]);
+    if(pointState.scopesLoaded){
+      const scopes=pointState.scopes.get(k)||[];
+      for(const r of scopes)pointRow(scopeBody,[r[1],r[2],r[3],pointActiveLabel(r[4])],()=>{const key=pointKey(r[3]);pointState.scope=pointState.scope===key?null:key;renderPointDetails()},pointState.scope===pointKey(r[3]));
+      byId('point-scope-message').textContent=scopes.length?`${scopes.length} time scopes · select a row to filter capacity by Type`:'No time scopes for this point.';
+    }else byId('point-scope-message').textContent=pointState.scopesError?'Time Scope loading failed: '+pointState.scopesError:'Loading Point Time Scopes…';
+    if(pointState.capsLoaded){
+      const caps=pointState.caps.get(k)||[];
+      const filtered=caps.filter(r=>!pointState.scope||pointKey(r[2])===pointState.scope);
+      filtered.sort((a,b)=>(capacityDay(b[3])??0)-(capacityDay(a[3])??0));
+      for(const r of filtered)pointRow(capBody,[r[1],r[2],r[3],r[4],r[5],r[6],r[7],pointActiveLabel(r[9]),pointActiveLabel(r[10]),r[11],r[12]]);
+      sortCapacity('point-capacity');byId('point-cap-message').textContent=filtered.length?`${filtered.length} capacity records`:'No matching capacity records.';
+    }else byId('point-cap-message').textContent=pointState.capsError?'Capacity loading failed: '+pointState.capsError:'Loading Point Capacity…';
+  }
   function renderPoints(){if(!pointState.loaded)return;const q=pointKey(pointField.selected||''),code=pointKey(byId('point-code').value),type=byId('point-type').value,active=byId('point-active').value;const rows=pointState.points.filter(r=>(!q||pointKey(r[1])===q)&&(!code||pointKey(r[0]+' '+r[5]).includes(code))&&(!type||r[2]===type)&&(!active||pointActive(r[4])===active));rows.sort((a,b)=>collator.compare(a[pointState.sort],b[pointState.sort])*(pointState.ascending?1:-1));if(!rows.includes(pointState.selected)){pointState.selected=null;pointState.scope=null;}const body=byId('point-rows');body.replaceChildren();for(const r of rows)pointRow(body,[r[1],r[2],r[3],pointActiveLabel(r[4]),r[5],r[6],r[7]],()=>{pointState.selected=pointState.selected===r?null:r;pointState.scope=null;renderPoints()},pointState.selected===r);byId('point-count').textContent=`${rows.length.toLocaleString()} / ${pointState.points.length.toLocaleString()}`;byId('point-message').textContent=rows.length?'':'No matching shipping points.';renderPointDetails();}
-  async function loadPoints(){if(pointState.loading)return;pointState.loading=true;byId('point-refresh').disabled=true;byId('point-message').textContent='Loading three Point datasets…';try{const [p,t,c]=await Promise.all([readSheet('215570449',['A','B','C','E','J','L','M','N'],'B is not null'),readSheet('829821463',['A','B','C','D','E'],'B is not null'),readSheet('1284094856',['A','B','C','D','E','F','G','H','I','J','K','L','M'],'B is not null')]);const values=(rows,n)=>rows.map(r=>Array.from({length:n},(_,i)=>cellText(r,i)));pointState.points=values(p,8);pointState.scopes=pointIndex(values(t,5));pointState.caps=pointIndex(values(c,13));pointState.selected=null;pointState.scope=null;pointState.loaded=true;pointOptions('point-type',pointState.points.map(r=>r[2]));pointField.locations=optionRecords(new Set(pointState.points.map(r=>r[1]).filter(Boolean)));renderPoints();}catch(e){byId('point-message').textContent='Could not load Point datasets. '+e.message+' — use Refresh to retry.';}finally{pointState.loading=false;byId('point-refresh').disabled=false;}}
+  async function loadPoints(){
+    if(pointState.loading)return;
+    pointState.loading=true;byId('point-refresh').disabled=true;
+    byId('point-message').textContent='Loading Shipping Points…';
+    try{
+      const p=await readSheet('215570449',['A','B','C','E','J','L','M','N'],'B is not null');
+      pointState.points=p.map(r=>Array.from({length:8},(_,i)=>cellText(r,i)));
+      pointState.selected=null;pointState.scope=null;pointState.loaded=true;
+      pointOptions('point-type',pointState.points.map(r=>r[2]));
+      pointField.locations=optionRecords(new Set(pointState.points.map(r=>r[1]).filter(Boolean)));
+      renderPoints();
+      byId('point-message').textContent='Select a Point; Time Scopes and Capacity load on demand.';
+    }catch(e){byId('point-message').textContent='Could not load Shipping Points: '+e.message+' — use Refresh to retry.';}
+    finally{pointState.loading=false;byId('point-refresh').disabled=false;}
+  }
   function overviewTab(point){const tab=point==='settings'?'settings':point==='log'?'route-log':point?'point':'network';for(const name of ['network','point','route-log','settings']){byId(name+'-view').hidden=name!==tab;byId('tab-'+name).setAttribute('aria-selected',String(name===tab));}if(tab==='point'&&!pointState.loaded)loadPoints();} byId('tab-route-log').addEventListener('click',()=>overviewTab('log'));byId('tab-settings').addEventListener('click',()=>overviewTab('settings'));
-  byId('tab-network').addEventListener('click',()=>overviewTab(false));byId('tab-point').addEventListener('click',()=>overviewTab(true));byId('point-refresh').addEventListener('click',loadPoints);for(const id of ['point-code','point-type','point-active'])byId(id).addEventListener('input',renderPoints);byId('point-reset').addEventListener('click',()=>{for(const id of ['point-name','point-code','point-type','point-active'])byId(id).value='';pointField.selected=null;pointField.clear.hidden=true;pointInput.dataset.selected='false';close(pointField);pointState.selected=null;pointState.scope=null;renderPoints()});document.querySelectorAll('[data-point-sort]').forEach(b=>b.addEventListener('click',()=>{const i=Number(b.dataset.pointSort);pointState.ascending=pointState.sort===i?!pointState.ascending:true;pointState.sort=i;renderPoints()}));
+  byId('tab-network').addEventListener('click',()=>overviewTab(false));byId('tab-point').addEventListener('click',()=>overviewTab(true));byId('point-refresh').addEventListener('click',()=>{pointState.detailGeneration++;pointState.loaded=false;pointState.scopesLoaded=false;pointState.capsLoaded=false;pointState.scopesLoading=false;pointState.capsLoading=false;pointState.scopesError='';pointState.capsError='';pointState.scopes.clear();pointState.caps.clear();loadPoints();});for(const id of ['point-code','point-type','point-active'])byId(id).addEventListener('input',renderPoints);byId('point-reset').addEventListener('click',()=>{for(const id of ['point-name','point-code','point-type','point-active'])byId(id).value='';pointField.selected=null;pointField.clear.hidden=true;pointInput.dataset.selected='false';close(pointField);pointState.selected=null;pointState.scope=null;renderPoints()});document.querySelectorAll('[data-point-sort]').forEach(b=>b.addEventListener('click',()=>{const i=Number(b.dataset.pointSort);pointState.ascending=pointState.sort===i?!pointState.ascending:true;pointState.sort=i;renderPoints()}));
 
 
   const capacitySortState = { "capacity-results": null, "point-capacity": null };
@@ -1736,7 +1788,7 @@ body { padding-left: 68px; }
   window.DXDataSets.initSettings({
     onConnect:()=>{
       for(const source of [...detailTables,midMileSource,hubSource]){source.records=null;source.error=false;source.loading=false;}
-      lgReserveCache.clear(); pointState.loaded=false;
+      lgReserveCache.clear();pointState.detailGeneration++;pointState.loaded=false;pointState.scopesLoaded=false;pointState.capsLoaded=false;pointState.scopesLoading=false;pointState.capsLoading=false;pointState.scopesError='';pointState.capsError='';pointState.scopes.clear();pointState.caps.clear();
       load();
     }
   }).then(()=>{
