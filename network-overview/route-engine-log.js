@@ -66,22 +66,10 @@
     window.postMessage({type:'DIGIEXPRESS_PLATFORM_CALL',requestId:id,method,args},location.origin);
   });}
   const validWebApp=url=>/^https:\/\/script\.google\.com\/macros\/s\/[^/?#]+\/exec\/?$/i.test(url);
-  function connection(){
-    const url=String($('route-log-script-url')?.value||DEFAULT_READER_URL).trim();
-    const apiKey=String($('route-log-api-key')?.value||'');
-    if(!validWebApp(url))throw Error('آدرس Web App Reader معتبر نیست؛ باید به /exec ختم شود.');
-    if(apiKey.length<32)throw Error('کلید DATASETS_API_KEY را از تنظیمات اسکریپت Reader وارد کنید (حداقل ۳۲ کاراکتر).');
-    return {url,apiKey};
-  }
+  function connection(){return window.DXDataSets.config();}
+
   async function requestReader(url,apiKey,action,args={}){
-    const body={action,...args,apiKey};
-    const result=await bridge('runtime.sendMessage',{message:{type:'REMOTE_HTTP_REQUEST',request:{
-      url,method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8','Accept':'application/json'},
-      body:JSON.stringify(body),responseType:'json',credentials:'omit',timeoutMs:60000
-    }}});
-    if(!result?.ok)throw Error(result?.error||`خطای HTTP ${result?.status||'unknown'}`);
-    if(!result.data||result.data.ok!==true)throw Error(result?.data?.error||'پاسخ Reader API معتبر نبود.');
-    return result.data;
+    return window.DXDataSets.call(action,args,{url,apiKey});
   }
   const normHeader=s=>String(s||'').toLowerCase().replace(/[\u200c\u200d]/g,'').replace(/[_\-]+/g,' ').replace(/[^a-z0-9\u0600-\u06ff]+/g,' ').trim().replace(/\s+/g,' ');
   function cell(headers,values,names){
@@ -204,5 +192,5 @@
       for(const name of REQUIRED_SHEETS)coverage.append(node('p',`${lookup.meta.sheets.includes(name)?'✓':'✕'} ${name}`,
         lookup.meta.sheets.includes(name)?'':'log-warn'));
     }const requested=collect(p);for(const kind of Object.keys(requested)){const n=requested[kind].size,matched=maps[kind]?.size||0;coverage.append(node('p',`${(sources[kind]?.label||kind)}: ${matched} از ${n} شناسه تطبیق یافت`));if(lookup?.stats?.[kind]?.error)coverage.append(node('p',lookup.stats[kind].error,'log-warn'));}if(lookup?.fail?.length)coverage.append(node('p','توجه: خواندن بعضی منابع DataSets ناموفق بود؛ برای این موارد نام واقعی هنوز تأیید نشده است.','log-warn'));coverage.append(node('small','اطلاعات ظرفیت در شیت ممکن است با زمان ثبت لاگ متفاوت باشد. شناسه‌های مرسوله و شناسه‌های Time Scope بدون نگاشت صریح در ستون‌های منابع انتخاب‌شده، به‌صورت خام نمایش داده می‌شوند.'));}
-  window.RouteEngineLog={parse,collect,resolve,render,init(read){let token=0;const status=$('route-log-message');const configured=$('route-log-script-url');if(configured&&!configured.value)configured.value=DEFAULT_READER_URL;$('route-log-test-connection').addEventListener('click',async()=>{try{const {url,apiKey}=connection();status.textContent='در حال بررسی اتصال…';const r=await requestReader(url,apiKey,'listSheets');const available=new Set((r.sheets||[]).map(s=>s.name));const missing=REQUIRED_SHEETS.filter(n=>!available.has(n));status.textContent=missing.length?'اتصال برقرار است؛ اما این تب‌ها در Reader مجاز نیستند یا وجود ندارند: '+missing.join('، '):'اتصال موفق؛ هر ۷ تب لازم در دسترس است.';}catch(e){status.textContent='اتصال ناموفق: '+e.message;}});$('route-log-run').addEventListener('click',async()=>{const raw=$('route-log-input').value.trim();if(!raw){status.textContent='ابتدا متن لاگ را وارد کنید.';return;}const seq=++token;let p;try{p=parse(raw);if(!p.routes.length&&!p.meta['Hedwig Shipment Id']&&!p.success)throw Error('ساختار لاگ شناخته نشد.');render(p);status.textContent='در حال تطبیق شناسه‌ها با Apps Script خصوصی DataSets…';const result=await resolve(p,read,message=>{if(seq===token)status.textContent=message;});if(seq!==token)return;render(p,result);status.textContent=result.fail.length?'تحلیل انجام شد، اما بعضی منابع در دسترس نبودند؛ جزئیات تطبیق را ببینید.':'تطبیق با DataSets کامل شد؛ نام‌های موجود جایگزین شدند.';}catch(e){if(seq===token)status.textContent=e.message;}});$('route-log-clear').addEventListener('click',()=>{token++;$('route-log-input').value='';$('route-log-reference').value='';$('route-log-output').replaceChildren();status.textContent='';});$('route-log-ref-check').addEventListener('click',()=>{const ref=$('route-log-reference').value.trim();status.textContent=ref?'دریافت مستقیم لاگ با Reference هنوز متصل نیست؛ متن لاگ این رفرنس را از پنل کپی و تحلیل کنید.':'رفرنس را وارد کنید.';});}};
+  window.RouteEngineLog={parse,collect,resolve,render,init(read){let token=0;const status=$('route-log-message');const configured=$('route-log-script-url');if(configured&&!configured.value)configured.value=DEFAULT_READER_URL;$('route-log-test-connection')?.addEventListener('click',async()=>{try{const {url,apiKey}=connection();status.textContent='در حال بررسی اتصال…';const r=await requestReader(url,apiKey,'listSheets');const available=new Set((r.sheets||[]).map(s=>s.name));const missing=REQUIRED_SHEETS.filter(n=>!available.has(n));status.textContent=missing.length?'اتصال برقرار است؛ اما این تب‌ها در Reader مجاز نیستند یا وجود ندارند: '+missing.join('، '):'اتصال موفق؛ هر ۷ تب لازم در دسترس است.';}catch(e){status.textContent='اتصال ناموفق: '+e.message;}});$('route-log-run').addEventListener('click',async()=>{const raw=$('route-log-input').value.trim();if(!raw){status.textContent='ابتدا متن لاگ را وارد کنید.';return;}const seq=++token;let p;try{p=parse(raw);if(!p.routes.length&&!p.meta['Hedwig Shipment Id']&&!p.success)throw Error('ساختار لاگ شناخته نشد.');render(p);status.textContent='در حال تطبیق شناسه‌ها با Apps Script خصوصی DataSets…';const result=await resolve(p,read,message=>{if(seq===token)status.textContent=message;});if(seq!==token)return;render(p,result);status.textContent=result.fail.length?'تحلیل انجام شد، اما بعضی منابع در دسترس نبودند؛ جزئیات تطبیق را ببینید.':'تطبیق با DataSets کامل شد؛ نام‌های موجود جایگزین شدند.';}catch(e){if(seq===token)status.textContent=e.message;}});$('route-log-clear').addEventListener('click',()=>{token++;$('route-log-input').value='';$('route-log-reference').value='';$('route-log-output').replaceChildren();status.textContent='';});$('route-log-ref-check').addEventListener('click',()=>{const ref=$('route-log-reference').value.trim();status.textContent=ref?'دریافت مستقیم لاگ با Reference هنوز متصل نیست؛ متن لاگ این رفرنس را از پنل کپی و تحلیل کنید.':'رفرنس را وارد کنید.';});}};
 })();
