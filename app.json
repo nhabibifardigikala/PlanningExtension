@@ -1,11 +1,11 @@
 {
-  "configVersion": 570,
+  "configVersion": 571,
   "minEngineVersion": "13.0.0",
   "app": {
     "name": "Digiexpress",
-    "subtitle": "Planning Suite · Config 570",
+    "subtitle": "Planning Suite · Config 571",
     "logoUrl": "icons/logo.png?v=518",
-    "configVersion": 570
+    "configVersion": 571
   },
   "theme": "theme.json?v=518",
   "settings": "settings.json?v=518",
@@ -769,6 +769,38 @@
       "output": {
         "type": "excel"
       }
+    },
+    {
+      "id": "pm-role-assignment",
+      "title": "PM Role Assignment",
+      "subtitle": "Bulk requester role assignment in PM",
+      "accessHeaders": [
+        "PM Role Assignment"
+      ],
+      "accessControl": "column",
+      "description": "Import PM requester rows from Excel/CSV, select exact form values, verify saved rows, stop safely, export CSV report.",
+      "category": "role-management",
+      "output": {
+        "type": "internal"
+      },
+      "enabled": true,
+      "minHostVersion": "13.0.24",
+      "config": "operations/pm-role-assignment.json?v=571",
+      "runLabel": "Open PM Role Assignment",
+      "uiMode": "form",
+      "inputs": [
+        {
+          "name": "__pmRoleAssignmentEmbedded",
+          "label": "",
+          "type": "text",
+          "showWhen": {
+            "field": "__never__",
+            "equals": "true"
+          }
+        }
+      ],
+      "iconSvgPath": "M9 11a7 7 0 1 1 14 0 7 7 0 0 1-14 0Zm7 10c-8 0-13 4-13 10v6h26v-6c0-6-5-10-13-10Zm18-5h5v7h7v5h-7v7h-5v-7h-7v-5h7v-7Z",
+      "iconImage": "icons/apps/role-assignment.webp?v=378"
     },
     {
       "id": "role-assignment",
