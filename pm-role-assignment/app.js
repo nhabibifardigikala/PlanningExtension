@@ -14,9 +14,9 @@ const nap=ms=>new Promise(r=>setTimeout(r,ms));
 const compareVersions=(a,b)=>{const aa=String(a).split('.').map(Number),bb=b.split('.').map(Number);for(let i=0;i<3;i++){if((aa[i]||0)!==(bb[i]||0))return (aa[i]||0)-(bb[i]||0)}return 0;};
 function log(text){const e=$('log');if(e.textContent==='هنوز اجرایی انجام نشده است.')e.textContent='';e.textContent+=text+'\n';e.scrollTop=e.scrollHeight;}
 function banner(text,bad=false){$('summary').textContent=text;$('summary').className='banner '+(bad?'error':'ok');}
-function update(){const done=reports.length;$('done').textContent=done;$('success').textContent=reports.filter(x=>x.status==='ثبت تایید شد').length;$('errors').textContent=reports.filter(x=>!['ثبت تایید شد','از قبل موجود'].includes(x.status)).length;$('total').textContent=rows.length;$('progress').value=rows.length?done/rows.length*100:0;}
-function setRowState(row,state,detail=''){const cells=rowCells.get(row.line);if(!cells)return;const [statusCell,detailCell]=cells;statusCell.replaceChildren();const badge=document.createElement('span');badge.className='state-pill state-'+state;badge.textContent=state==='running'?'In Progress':state==='done'?'Done':state==='error'?'Error':'Pending';statusCell.append(badge);detailCell.textContent=detail;}
-function report(row,status,detail){setRowState(row,['ثبت تایید شد','از قبل موجود'].includes(status)?'done':'error',detail);reports.push({...row,status,detail});log(`ردیف ${row.line}: ${status} ـ ${detail}`);update();}
+function update(){const done=reports.length;$('done').textContent=done;$('success').textContent=reports.filter(x=>x.status==='ثبت تایید شد').length;$('errors').textContent=reports.filter(x=>!['ثبت تایید شد','از قبل موجود','نیازمند بررسی'].includes(x.status)).length;$('total').textContent=rows.length;$('progress').value=rows.length?done/rows.length*100:0;}
+function setRowState(row,state,detail=''){const cells=rowCells.get(row.line);if(!cells)return;const [statusCell,detailCell]=cells;statusCell.replaceChildren();const badge=document.createElement('span');badge.className='state-pill state-'+state;badge.textContent=state==='running'?'In Progress':state==='done'?'Done':state==='review'?'Review':'Pending'===state?'Pending':'Error';statusCell.append(badge);detailCell.textContent=detail;}
+function report(row,status,detail){setRowState(row,['ثبت تایید شد','از قبل موجود'].includes(status)?'done':status==='نیازمند بررسی'?'review':'error',detail);reports.push({...row,status,detail});log(`ردیف ${row.line}: ${status} ـ ${detail}`);update();}
 $('open').onclick=async()=>{try{await hostCall('tabs.open',{url:URL_PM,active:true});}catch(e){banner(e.message,true);}};
 $('file').onchange=async()=>{rows=[];reports=[];rowCells.clear();$('preview').replaceChildren();try{const file=$('file').files?.[0];if(!file)throw new Error('فایل انتخاب نشده');const matrix=await readSheet(file);const header=locate(matrix);if(!header)throw new Error('چهار ستون مورد انتظار در ۳۰ ردیف اول پیدا نشد.');rows=matrix.slice(header.header+1).map((r,i)=>({line:header.header+i+2,values:header.idx.map(j=>String(r[j]??'').trim())})).filter(r=>r.values.some(Boolean));$('loaded').textContent=`${rows.length} ردیف از ${file.name} آماده شد.`;for(const r of rows){const tr=document.createElement('tr');for(const val of [r.line,...r.values]){const td=document.createElement('td');td.textContent=String(val);tr.append(td)}const st=document.createElement('td'),desc=document.createElement('td');tr.append(st,desc);rowCells.set(r.line,[st,desc]);setRowState(r,'pending');$('preview').append(tr)}if(!rows.length)throw new Error('داده‌ای برای ثبت در فایل پیدا نشد');}catch(e){$('loaded').textContent='خطای فایل: '+e.message;rows=[];}update();};
 $('stop').onclick=()=>{stop=true;$('stop').disabled=true;log('درخواست توقف ثبت شد؛ عملیات پس از ردیف جاری متوقف می‌شود.');};
@@ -77,11 +77,22 @@ async function saveRow(values){
  if(n!==1){save='button[type="submit"].btn.btn-success';n=Number(await dom('count',save))||0;}
  if(n!==1)throw new Error('دکمه ذخیره یکتا پیدا نشد.');
  if(norm(await dom('text',save))!=='ذخیره')throw new Error('عنوان دکمه ذخیره متفاوت است؛ کلیک انجام نشد.');
- // After this click, a failure/timeout MUST NOT automatically retry the row.
+ // A completed Save click means the request was submitted; row position in the
+ // DataTable is not a reliable signal of success (sorting, paging, async redraw).
  await dom('click',save);
- const expected=values.map(norm);
- const verified=await until(async()=>{const all=await readTable();return all[0]?.every((x,i)=>x===expected);},35000,'ردیف اول جدول بعد از ذخیره با ورودی تطبیق داده نشد.');
- return !!verified;
+ return true;
+}
+function matchesRow(tableRow,values){return Array.isArray(tableRow)&&tableRow.length===4&&tableRow.every((x,i)=>norm(x)===norm(values[i]));}
+async function confirmInVisibleTable(values,timeoutMs=18000){
+ const deadline=Date.now()+timeoutMs;
+ while(Date.now()<deadline){
+   try{
+     const visible=await readTable();
+     if(visible.some(r=>matchesRow(r,values)))return true;
+   }catch(_){/* redraw or temporarily unavailable table */}
+   await nap(800);
+ }
+ return false;
 }
 $('start').onclick=async()=>{if(busy||!rows.length){banner('ابتدا فایل معتبر بارگذاری کنید.',true);return;}
  stop=false;reports=[];for(const r of rows)setRowState(r,'pending');update();$('log').textContent='';lock(true);let fatal=false;
@@ -89,13 +100,23 @@ $('start').onclick=async()=>{if(busy||!rows.length){banner('ابتدا فایل 
  for(const row of rows){if(stop)break;setRowState(row,'running','در حال بررسی در پنل PM…');log(`در حال بررسی ردیف ${row.line}…`);
  if(row.values.some(x=>!x)){report(row,'رد شد','یکی از چهار فیلد خالی است.');continue;}
  try{const before=await readTable();const match=before.some(r=>r.every((x,i)=>x===norm(row.values[i])));if(match){report(row,'از قبل موجود','چهار مقدار در جدول فعلی تطبیق دارد.');continue;}
- let clicked=false;
- try{await saveRow(row.values);clicked=true;report(row,'ثبت تایید شد','چهار ستون در ردیف اول جدول پس از ذخیره تطبیق داده شد.');}
- catch(e){const unknown=/ردیف اول جدول بعد از ذخیره|navigation|Host bridge timeout/.test(e.message);report(row,unknown?'نامشخص':'خطا',e.message+(unknown?'؛ ثبت مجدد خودکار ممنوع است.':''));}
+ let submitted=false;
+ try{
+   await saveRow(row.values);
+   submitted=true;
+   if(await confirmInVisibleTable(row.values)){
+     report(row,'ثبت تایید شد','رکورد با چهار ستون مطابق Excel در جدول پیدا شد.');
+   }else{
+     report(row,'نیازمند بررسی','فرمان ذخیره ارسال شد ولی رکورد در صفحه فعلی جدول قابل تأیید نبود (مرتب‌سازی/صفحه‌بندی/تأخیر). ممکن است ثبت شده باشد؛ ثبت مجدد خودکار ممنوع است.');
+   }
+ }catch(e){
+   const uncertain=submitted||/navigation|Host bridge timeout/i.test(e.message);
+   report(row,uncertain?'نیازمند بررسی':'خطا',e.message+(uncertain?'؛ وضعیت ثبت نامشخص است و ثبت مجدد خودکار ممنوع است.':''));
+ }
  await recover();
  }catch(e){if(!reports.some(r=>r.line===row.line))report(row,'خطا',e.message);try{await recover()}catch(recovery){fatal=true;log('بازیابی صفحه ناموفق: '+recovery.message);break;}}
  }
- }catch(e){fatal=true;banner(e.message,true);log('توقف: '+e.message)}finally{await closeSession();lock(false);update();const remaining=rows.length-reports.length;banner(`تأیید: ${reports.filter(x=>x.status==='ثبت تایید شد').length} | موجود: ${reports.filter(x=>x.status==='از قبل موجود').length} | خطا/نامشخص: ${reports.filter(x=>!['ثبت تایید شد','از قبل موجود'].includes(x.status)).length} | باقی‌مانده: ${remaining}`,fatal);}
+ }catch(e){fatal=true;banner(e.message,true);log('توقف: '+e.message)}finally{await closeSession();lock(false);update();const remaining=rows.length-reports.length;banner(`تأیید: ${reports.filter(x=>x.status==='ثبت تایید شد').length} | موجود: ${reports.filter(x=>x.status==='از قبل موجود').length} | بررسی: ${reports.filter(x=>x.status==='نیازمند بررسی').length} | خطا: ${reports.filter(x=>!['ثبت تایید شد','از قبل موجود','نیازمند بررسی'].includes(x.status)).length} | باقی‌مانده: ${remaining}`,fatal);}
 };
 $('export').onclick=()=>{const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const csv=[['ردیف',...names,'وضعیت','شرح'],...reports.map(r=>[r.line,...r.values,r.status,r.detail])].map(r=>r.map(q).join(',')).join('\r\n');const blob=new Blob(['\uFEFF',csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='pm_role_assignment_report.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 (async()=>{try{const h=await hostCall('platform.info');$('host').textContent='Stable Host '+h.hostVersion;}catch(e){$('host').textContent='Host unavailable';banner('Stable Host Bridge در دسترس نیست: '+e.message,true);$('start').disabled=true;}})();
