@@ -13,7 +13,7 @@ async function dom(op,selector='',opts={}){const command={op,...(selector?{selec
 const nap=ms=>new Promise(r=>setTimeout(r,ms));
 function log(text){const e=$('log');if(e.textContent==='هنوز اجرایی انجام نشده است.')e.textContent='';e.textContent+=text+'\n';e.scrollTop=e.scrollHeight;}
 function banner(text,bad=false){$('summary').textContent=text;$('summary').className='banner '+(bad?'error':'ok');}
-function update(){const done=reports.length;$('done').textContent=done;$('success').textContent=reports.filter(x=>x.status==='ثبت تایید شد').length;$('total').textContent=rows.length;$('progress').value=rows.length?done/rows.length*100:0;}
+function update(){const done=reports.length;$('done').textContent=done;$('success').textContent=reports.filter(x=>x.status==='ثبت تایید شد').length;$('errors').textContent=reports.filter(x=>!['ثبت تایید شد','از قبل موجود'].includes(x.status)).length;$('total').textContent=rows.length;$('progress').value=rows.length?done/rows.length*100:0;}
 function setRowState(row,state,detail=''){const cells=rowCells.get(row.line);if(!cells)return;const [statusCell,detailCell]=cells;statusCell.replaceChildren();const badge=document.createElement('span');badge.className='state-pill state-'+state;badge.textContent=state==='running'?'In Progress':state==='done'?'Done':state==='error'?'Error':'Pending';statusCell.append(badge);detailCell.textContent=detail;}
 function report(row,status,detail){setRowState(row,['ثبت تایید شد','از قبل موجود'].includes(status)?'done':'error',detail);reports.push({...row,status,detail});log(`ردیف ${row.line}: ${status} ـ ${detail}`);update();}
 $('open').onclick=async()=>{try{await hostCall('tabs.open',{url:URL_PM,active:true});}catch(e){banner(e.message,true);}};

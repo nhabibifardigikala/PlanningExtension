@@ -138,7 +138,7 @@
     const u=$('ds-settings-url'),k=$('ds-settings-key'),status=$('ds-settings-status');
     const list=$('ds-settings-sheets');
     const setStatus=message=>{status.textContent=message;};
-    const capture=()=>{url=u.value.trim();if(k.value)apiKey=k.value;};
+    const capture=()=>{url=u.value.trim();if(k.value.trim())apiKey=k.value.trim();};
     function showSheets(sheets){
       if(!list)return;
       list.replaceChildren();
@@ -164,7 +164,7 @@
     $('ds-settings-apply').addEventListener('click',async()=>{
       if(busy)return;busy=true;capture();setStatus('در حال بررسی و ثبت اتصال در اکستنشن…');
       try{
-        await verify();await storeSaved();cache.clear();
+        await verify();await storeSaved();cache.clear();k.value='';if(setup)setup.open=false;
         setStatus(`اتصال به‌صورت ماندگار در اکستنشن ذخیره شد؛ ${authorizedSheets.length} تب در دسترس است. در حال بارگذاری…`);
         onConnect?.();
       }catch(e){setStatus('اتصال ذخیره نشد: '+e.message);}finally{busy=false;}
@@ -173,7 +173,7 @@
       try{await clearSaved();k.value='';authorizedSheets=[];showSheets([]);setStatus('اطلاعات اتصال ذخیره‌شده از اکستنشن پاک شد.');}
       catch(e){setStatus('پاک‌کردن اتصال ناموفق بود: '+e.message);}
     });
-    await restoreSaved();u.value=url;k.value=apiKey;
+    await restoreSaved();u.value=url;k.value='';const setup=$('ds-key-setup');if(setup)setup.open=!isConfigured();
     if(isConfigured()){
       setStatus('اتصال قبلی از حافظه اکستنشن بازیابی شد.');
       try{await verify();}catch(e){setStatus('کلید ذخیره‌شده بازیابی شد ولی اتصال فعلاً پاسخ نداد: '+e.message);}
