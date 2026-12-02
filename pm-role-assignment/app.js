@@ -31,22 +31,43 @@ async function selectExact(value,index){
  let selector=base;let count=Number(await dom('count',selector))||0;
  if(count!==4){selector='.select2-selection';count=Number(await dom('count',selector))||0;}
  if(count!==4)throw new Error(`چهار فیلد Select2 قابل شناسایی نیست (یافت‌شده: ${count}).`);
- // Select2 opens on MOUSEDOWN, not HTMLElement.click(). Using the Host's
- // generic mouseDown action is necessary to reproduce the reference extension.
+ // The source extension dispatches mousedown, then falls back to click.
+ // In particular, the dependent category list must be reopened after type selection.
+ await nap(350);
  await dom('mouseDown',selector,{index});
+ let opened=await until(async()=>await dom('exists','.select2-container--open .select2-results'),2400,'OPEN_RETRY').catch(()=>false);
+ if(!opened){await dom('click',selector,{index});await until(async()=>await dom('exists','.select2-container--open .select2-results'),9000,'فهرست انتخاب Select2 باز نشد.');}
  const options='.select2-container--open .select2-results__option:not(.select2-results__message):not([aria-disabled="true"])';
  const search='.select2-container--open .select2-search__field';
- await until(async()=>await dom('exists','.select2-container--open .select2-results'),10000,'فهرست انتخاب Select2 باز نشد.');
- // Some Select2 controls have search disabled; in that case inspect options directly.
- if(await dom('exists',search))await dom('fill',search,{value});
- let matched=[];
- await until(async()=>{const n=Number(await dom('count',options))||0;matched=[];
-   for(let i=0;i<Math.min(n,120);i++){const t=await dom('text',options,{index:i});if(norm(t)===norm(value))matched.push(i)}
-   return matched.length>0;
- },12000,`گزینه دقیق «${value}» در پنل پیدا نشد.`);
+ if(await dom('exists',search)){
+   // Select2 remote/AJAX query listeners may need both input and keyboard events.
+   await dom('type',search,{value});
+   await dom('press',search,{key:'End',code:'End'});
+ }
+ let matched=[];let samples=[];
+ try{
+   await until(async()=>{
+     const n=Number(await dom('count',options))||0;matched=[];samples=[];
+     for(let i=0;i<Math.min(n,160);i++){
+       const t=norm(await dom('text',options,{index:i}));
+       if(t&&samples.length<8)samples.push(t.slice(0,90));
+       if(t===norm(value))matched.push(i);
+     }
+     return matched.length>0;
+   },20000,`گزینه دقیق «${value}» در پنل پیدا نشد.`,500);
+ }catch(err){throw new Error(`${err.message} | فیلد: ${names[index]} | گزینه‌های قابل مشاهده: ${samples.join(' / ')||'هیچ گزینه‌ای دریافت نشد'}`);}
  if(matched.length!==1)throw new Error(`گزینه «${value}» تکراری است؛ انتخاب انجام نشد.`);
  await dom('mouseUp',options,{index:matched[0]});
- await until(async()=>{const text=await dom('text','.select2-selection__rendered',{index});return norm(text).replace(/^×\s*/,'')===norm(value)},7000,`فیلد ${names[index]} پس از انتخاب تأیید نشد.`);
+ let confirmed=await until(async()=>{
+   const text=await dom('text','.select2-selection__rendered',{index});
+   return norm(text).replace(/^×\s*/,'')===norm(value);
+ },2200,'SELECT_RETRY').catch(()=>false);
+ if(!confirmed){
+   // Select2 can require a click following the mouseup event.
+   if(await dom('exists','.select2-container--open .select2-results'))await dom('click',options,{index:matched[0]});
+   await until(async()=>{const text=await dom('text','.select2-selection__rendered',{index});return norm(text).replace(/^×\s*/,'')===norm(value)},9000,`فیلد ${names[index]} پس از انتخاب تأیید نشد.`);
+ }
+ await nap(500);
 }
 async function saveRow(values){
  await dom('click','#addBtn');await until(async()=>{const n=Number(await dom('count','.select2-selection'))||0;return n===4;},9000,'فرم انتخاب درخواست‌کننده باز نشد.');
