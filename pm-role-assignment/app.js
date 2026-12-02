@@ -2,7 +2,7 @@ import {readSheet,locate,names} from './excel.js';
 const $=id=>document.getElementById(id);
 const URL_PM='https://pm.digiexpress.ir/page/PurchaseRequest/BasicData/Requesters.php';
 const norm=s=>String(s??'').replace(/[\uFEFF\u200c\u200e\u200f\u202a-\u202e]/g,' ').replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/\s+/g,' ').trim();
-let rows=[],reports=[],busy=false,stop=false,session='',sequence=0;const pending=new Map();
+let rows=[],reports=[],busy=false,stop=false,session='',sequence=0;const rowCells=new Map();const pending=new Map();
 const theme=new URLSearchParams(location.search).get('theme');if(theme==='light'||theme==='dark')document.documentElement.dataset.theme=theme;
 window.addEventListener('message',event=>{if(event.source!==window||event.origin!==location.origin)return;const d=event.data||{};if(d.type==='DIGIEXPRESS_THEME'&&['light','dark'].includes(d.theme))document.documentElement.dataset.theme=d.theme;if(d.type==='DIGIEXPRESS_PLATFORM_RESULT'&&pending.has(d.requestId)){const p=pending.get(d.requestId);pending.delete(d.requestId);clearTimeout(p.timer);d.ok?p.resolve(d.result):p.reject(new Error(d.error||'Stable Host bridge failed'));}});
 function bridge(method,args){return new Promise((resolve,reject)=>{const id='pmra_'+Date.now()+'_'+(++sequence);const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Host bridge timeout'));},120000);pending.set(id,{resolve,reject,timer});window.postMessage({type:'DIGIEXPRESS_PLATFORM_CALL',requestId:id,method,args},location.origin);});}
@@ -14,9 +14,10 @@ const nap=ms=>new Promise(r=>setTimeout(r,ms));
 function log(text){const e=$('log');if(e.textContent==='هنوز اجرایی انجام نشده است.')e.textContent='';e.textContent+=text+'\n';e.scrollTop=e.scrollHeight;}
 function banner(text,bad=false){$('summary').textContent=text;$('summary').className='banner '+(bad?'error':'ok');}
 function update(){const done=reports.length;$('done').textContent=done;$('success').textContent=reports.filter(x=>x.status==='ثبت تایید شد').length;$('total').textContent=rows.length;$('progress').value=rows.length?done/rows.length*100:0;}
-function report(row,status,detail){reports.push({...row,status,detail});log(`ردیف ${row.line}: ${status} ـ ${detail}`);update();}
+function setRowState(row,state,detail=''){const cells=rowCells.get(row.line);if(!cells)return;const [statusCell,detailCell]=cells;statusCell.replaceChildren();const badge=document.createElement('span');badge.className='state-pill state-'+state;badge.textContent=state==='running'?'In Progress':state==='done'?'Done':state==='error'?'Error':'Pending';statusCell.append(badge);detailCell.textContent=detail;}
+function report(row,status,detail){setRowState(row,['ثبت تایید شد','از قبل موجود'].includes(status)?'done':'error',detail);reports.push({...row,status,detail});log(`ردیف ${row.line}: ${status} ـ ${detail}`);update();}
 $('open').onclick=async()=>{try{await hostCall('tabs.open',{url:URL_PM,active:true});}catch(e){banner(e.message,true);}};
-$('file').onchange=async()=>{rows=[];reports=[];$('preview').replaceChildren();try{const file=$('file').files?.[0];if(!file)throw new Error('فایل انتخاب نشده');const matrix=await readSheet(file);const header=locate(matrix);if(!header)throw new Error('چهار ستون مورد انتظار در ۳۰ ردیف اول پیدا نشد.');rows=matrix.slice(header.header+1).map((r,i)=>({line:header.header+i+2,values:header.idx.map(j=>String(r[j]??'').trim())})).filter(r=>r.values.some(Boolean));$('loaded').textContent=`${rows.length} ردیف از ${file.name} آماده شد.`;for(const r of rows.slice(0,15)){const tr=document.createElement('tr');for(const val of [r.line,...r.values]){const td=document.createElement('td');td.textContent=String(val);tr.append(td)}$('preview').append(tr)}if(!rows.length)throw new Error('داده‌ای برای ثبت در فایل پیدا نشد');}catch(e){$('loaded').textContent='خطای فایل: '+e.message;rows=[];}update();};
+$('file').onchange=async()=>{rows=[];reports=[];rowCells.clear();$('preview').replaceChildren();try{const file=$('file').files?.[0];if(!file)throw new Error('فایل انتخاب نشده');const matrix=await readSheet(file);const header=locate(matrix);if(!header)throw new Error('چهار ستون مورد انتظار در ۳۰ ردیف اول پیدا نشد.');rows=matrix.slice(header.header+1).map((r,i)=>({line:header.header+i+2,values:header.idx.map(j=>String(r[j]??'').trim())})).filter(r=>r.values.some(Boolean));$('loaded').textContent=`${rows.length} ردیف از ${file.name} آماده شد.`;for(const r of rows){const tr=document.createElement('tr');for(const val of [r.line,...r.values]){const td=document.createElement('td');td.textContent=String(val);tr.append(td)}const st=document.createElement('td'),desc=document.createElement('td');tr.append(st,desc);rowCells.set(r.line,[st,desc]);setRowState(r,'pending');$('preview').append(tr)}if(!rows.length)throw new Error('داده‌ای برای ثبت در فایل پیدا نشد');}catch(e){$('loaded').textContent='خطای فایل: '+e.message;rows=[];}update();};
 $('stop').onclick=()=>{stop=true;$('stop').disabled=true;log('درخواست توقف ثبت شد؛ عملیات پس از ردیف جاری متوقف می‌شود.');};
 function lock(v){busy=v;$('start').disabled=v;$('file').disabled=v;$('stop').disabled=!v;}
 async function openSession(){session='pmra_'+Date.now()+'_'+Math.floor(Math.random()*10000);await workflow([{type:'tab.open',session,url:URL_PM,active:true,timeoutMs:30000}]);await until(async()=>await dom('exists','#addBtn'),30000,'صفحه PM آماده نشد. لطفاً ابتدا در پنل وارد حساب شوید.');}
@@ -54,10 +55,10 @@ async function saveRow(values){
  const verified=await until(async()=>{const all=await readTable();return all[0]?.every((x,i)=>x===expected);},35000,'ردیف اول جدول بعد از ذخیره با ورودی تطبیق داده نشد.');
  return !!verified;
 }
-$('start').onclick=async()=>{if(busy||!rows.length){banner('ابتدا فایل معتبر بارگذاری کنید.',true);return;}if(!confirm(`ثبت واقعی ${rows.length} ردیف در PM انجام شود؟`))return;
- stop=false;reports=[];update();$('log').textContent='';lock(true);let fatal=false;
+$('start').onclick=async()=>{if(busy||!rows.length){banner('ابتدا فایل معتبر بارگذاری کنید.',true);return;}
+ stop=false;reports=[];for(const r of rows)setRowState(r,'pending');update();$('log').textContent='';lock(true);let fatal=false;
  try{const origin='https://pm.digiexpress.ir/*';const grant=await hostCall('permissions.request',{origins:[origin]});if(grant?.value!==true&&grant!==true){const has=await hostCall('permissions.contains',{origins:[origin]});if(has?.value!==true&&has!==true)throw new Error('مجوز دسترسی به پنل PM داده نشده است.');}const p=await hostCall('platform.info');if(!p?.hostVersion)throw new Error('Stable Host در دسترس نیست.');await openSession();log('صفحه درخواست‌کنندگان آماده شد.');
- for(const row of rows){if(stop)break;log(`در حال بررسی ردیف ${row.line}…`);
+ for(const row of rows){if(stop)break;setRowState(row,'running','در حال بررسی در پنل PM…');log(`در حال بررسی ردیف ${row.line}…`);
  if(row.values.some(x=>!x)){report(row,'رد شد','یکی از چهار فیلد خالی است.');continue;}
  try{const before=await readTable();const match=before.some(r=>r.every((x,i)=>x===norm(row.values[i])));if(match){report(row,'از قبل موجود','چهار مقدار در جدول فعلی تطبیق دارد.');continue;}
  let clicked=false;

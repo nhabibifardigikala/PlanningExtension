@@ -177,7 +177,7 @@
     if(isConfigured()){
       setStatus('اتصال قبلی از حافظه اکستنشن بازیابی شد.');
       try{await verify();}catch(e){setStatus('کلید ذخیره‌شده بازیابی شد ولی اتصال فعلاً پاسخ نداد: '+e.message);}
-    }else setStatus('برای فعال‌سازی اولیه، کلید را یک‌بار ثبت کنید؛ پس از آن با Refresh پاک نمی‌شود.');
+    }else setStatus('اتصال ذخیره‌شده‌ای وجود ندارد. راه‌اندازی دستگاه جدید نیاز به تنظیم امن اعتبارنامه دارد.');
   }
   window.DXDataSets={config,call,readSheet,readByName,listAvailable,describeAvailable,isConfigured,initSettings};
 })();
