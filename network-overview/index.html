@@ -434,15 +434,15 @@ body { padding-left: 68px; }
 <h2>تنظیمات منبع داده</h2><p>برای Network، Point و Route Engine Log فقط یک اتصال مشترک به DataSets Reader API استفاده می‌شود. Google Sheet خصوصی باقی می‌ماند.</p>
 <label for="ds-settings-url">آدرس Web App (نسخه /exec)</label>
 <input id="ds-settings-url" type="url" dir="ltr" autocomplete="off" spellcheck="false" style="width:100%;max-width:100%;margin-bottom:12px"/>
-<details id="ds-key-setup" class="settings-key-setup" style="border:1px solid var(--border);border-radius:12px;padding:12px;margin:10px 0;background:var(--card)"><summary style="cursor:pointer;font-weight:700">راه‌اندازی اتصال برای کاربر یا دستگاه جدید</summary><p class="log-note">فقط بار اول کلید DataSets Reader را وارد کنید. پس از ذخیره در اکستنشن، نیازی به ورود دوباره نیست.</p><label for="ds-settings-key">کلید اتصال Reader</label><input id="ds-settings-key" type="password" dir="ltr" autocomplete="off" placeholder="کلید حداقل ۳۲ کاراکتری" style="width:100%;max-width:100%;margin:6px 0 10px"/><p class="log-note">کلید از طریق اتصال ذخیره‌شده اکستنشن بازیابی می‌شود؛ آن را در GitHub یا آدرس URL قرار ندهید.</p></details>
-<p class="log-note">اتصال موجود از حافظه اکستنشن به‌صورت خودکار بازیابی می‌شود؛ ورود دستی کلید در این صفحه حذف شده است.</p>
+
+<p class="log-note">در این حالت Reader باید به‌صورت عمومی و فقط‌خواندنی برای تب‌های مجاز منتشر شده باشد. ورود کلید لازم نیست.</p>
 <div class="log-actions"><button type="button" class="button" id="ds-settings-test">تست اتصال و تب‌ها</button><button type="button" class="button" id="ds-settings-apply">ذخیره و بارگذاری مجدد اطلاعات</button><button type="button" class="button" id="ds-settings-clear" hidden>حذف اتصال ذخیره‌شده</button></div>
 <p id="ds-settings-status" role="status" style="white-space:pre-wrap"></p>
-<div id="ds-settings-sheets" class="log-note"></div><p class="log-note">Reader همه تب‌های غیرمخفی مجاز را فهرست می‌کند؛ Network و Point فقط منابع لازم را به‌صورت درخواستی می‌خوانند. برای دسترسی به تمام تب‌های غیرمخفی، مقدار DATASETS_ALLOWED_SHEETS در Script Properties برابر * باشد. توجه: تب‌های حساس نیز برای دارندگان کلید قابل خواندن می‌شوند.</p>
+<div id="ds-settings-sheets" class="log-note"></div><p class="log-note">Reader همه تب‌های غیرمخفی مجاز را فهرست می‌کند؛ Network و Point فقط منابع لازم را به‌صورت درخواستی می‌خوانند. برای دسترسی به تمام تب‌های غیرمخفی، مقدار DATASETS_ALLOWED_SHEETS در Script Properties برابر * باشد. توجه: در حالت عمومی، همه کاربران اینترنت می‌توانند تب‌های مجاز را بخوانند؛ تب‌های حساس را مجاز نکنید.</p>
 </section></div>
 <div id="route-log-view" role="tabpanel" aria-labelledby="tab-route-log" hidden><section class="log-card"><h2>Route Engine Log</h2><p class="log-note">تحلیل فارسی لاگ مسیریابی و تطبیق شناسه‌ها با DataSets</p><label for="route-log-reference">Reference</label><input id="route-log-reference" dir="ltr" placeholder="Log reference"/><div class="log-actions"><button class="button" id="route-log-ref-check" type="button">بررسی رفرنس</button></div><p class="log-note">دریافت مستقیم با رفرنس نیازمند اتصال به منبع لاگ است.</p><p class="log-note">اتصال DataSets از طریق بخش تنظیمات (آیکون چرخ‌دنده) برای هر سه بخش مشترک است.</p><label for="route-log-input">متن لاگ</label><textarea id="route-log-input" spellcheck="false" placeholder="Paste Route Engine Process Dump…"></textarea><div class="log-actions"><button class="button" id="route-log-run" type="button">تحلیل لاگ</button><button class="button" id="route-log-clear" type="button">پاک کردن</button></div><p id="route-log-message" role="status"></p></section><div id="route-log-output"></div></div></main>
-<script src="datasets-client.js?v=573"></script>
-<script src="route-engine-log.js?v=569"></script>
+<script src="datasets-client.js?v=574"></script>
+<script src="route-engine-log.js?v=574"></script>
 <script>
   "use strict";
 

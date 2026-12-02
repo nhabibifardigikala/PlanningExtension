@@ -66,10 +66,14 @@
     window.postMessage({type:'DIGIEXPRESS_PLATFORM_CALL',requestId:id,method,args},location.origin);
   });}
   const validWebApp=url=>/^https:\/\/script\.google\.com\/macros\/s\/[^/?#]+\/exec\/?$/i.test(url);
-  function connection(){return window.DXDataSets.config();}
-
-  async function requestReader(url,apiKey,action,args={}){
-    return window.DXDataSets.call(action,args,{url,apiKey});
+  function connection(){
+    const conf=window.DXDataSets?.config?.();
+    if(!conf?.url)throw Error('ابتدا اتصال DataSets Reader را در Settings تنظیم کنید.');
+    return {url:conf.url};
+  }
+  async function requestReader(url,_unused,action,args={}){
+    if(!window.DXDataSets?.call)throw Error('DataSets Reader client available نیست.');
+    return window.DXDataSets.call(action,args);
   }
   const normHeader=s=>String(s||'').toLowerCase().replace(/[\u200c\u200d]/g,'').replace(/[_\-]+/g,' ').replace(/[^a-z0-9\u0600-\u06ff]+/g,' ').trim().replace(/\s+/g,' ');
   function cell(headers,values,names){
@@ -123,10 +127,10 @@
     const requested=collect(p),maps={},fail=[],stats={},meta={sheets:[],missingSheets:[]};
     for(const [kind,set] of Object.entries(requested)){maps[kind]=new Map();stats[kind]={requested:set.size,found:0};}
     if(!Object.values(requested).some(set=>set.size))return {maps,fail,stats,meta};
-    const {url,apiKey}=connection();
+    const {url}=connection();
     try{
       onProgress?.('بررسی دسترسی به هفت تب موردنیاز DataSets…');
-      const listed=await requestReader(url,apiKey,'listSheets');
+      const listed=await requestReader(url,null,'listSheets');
       meta.sheets=(listed.sheets||[]).map(s=>s.name);
       meta.missingSheets=REQUIRED_SHEETS.filter(n=>!meta.sheets.includes(n));
       if(meta.missingSheets.length)fail.push('تب‌های غیرمجاز یا ناموجود در Reader: '+meta.missingSheets.join('، '));
@@ -139,7 +143,7 @@
       try{
         for(let i=0;i<arr.length;i+=200){
           onProgress?.(`تطبیق ${sources[kind].label}: ${Math.min(arr.length,i+200)} از ${arr.length}…`);
-          const r=await requestReader(url,apiKey,'lookupIds',{sheetName:source.sheet,idColumn:source.idColumn,ids:arr.slice(i,i+200)});
+          const r=await requestReader(url,null,'lookupIds',{sheetName:source.sheet,idColumn:source.idColumn,ids:arr.slice(i,i+200)});
           for(const item of r.rows||[]){
             const id=normId(item.id),value=rowObject(r.headers||[],item.values||[]);
             const text=displayLabel(kind,r.headers||[],item.values||[],id);
@@ -163,7 +167,7 @@
       try{
         for(const key of set){
           onProgress?.(`در حال جستجوی ${sources[kind].label}: ${key}`);
-          const r=await requestReader(url,apiKey,'searchRows',{sheetName:source.sheet,column:source.searchColumn,query:String(key),exact:true,limit:100});
+          const r=await requestReader(url,null,'searchRows',{sheetName:source.sheet,column:source.searchColumn,query:String(key),exact:true,limit:100});
           const details=(r.rows||[]).map(item=>displayLabel(kind,r.headers||[],item.values||[],key)).filter(Boolean);
           if(details.length)maps[kind].set(String(key),[...new Set(details)].slice(0,15).join(' ؛ ')+(details.length>15?' …':''));
         }
@@ -192,5 +196,5 @@
       for(const name of REQUIRED_SHEETS)coverage.append(node('p',`${lookup.meta.sheets.includes(name)?'✓':'✕'} ${name}`,
         lookup.meta.sheets.includes(name)?'':'log-warn'));
     }const requested=collect(p);for(const kind of Object.keys(requested)){const n=requested[kind].size,matched=maps[kind]?.size||0;coverage.append(node('p',`${(sources[kind]?.label||kind)}: ${matched} از ${n} شناسه تطبیق یافت`));if(lookup?.stats?.[kind]?.error)coverage.append(node('p',lookup.stats[kind].error,'log-warn'));}if(lookup?.fail?.length)coverage.append(node('p','توجه: خواندن بعضی منابع DataSets ناموفق بود؛ برای این موارد نام واقعی هنوز تأیید نشده است.','log-warn'));coverage.append(node('small','اطلاعات ظرفیت در شیت ممکن است با زمان ثبت لاگ متفاوت باشد. شناسه‌های مرسوله و شناسه‌های Time Scope بدون نگاشت صریح در ستون‌های منابع انتخاب‌شده، به‌صورت خام نمایش داده می‌شوند.'));}
-  window.RouteEngineLog={parse,collect,resolve,render,init(read){let token=0;const status=$('route-log-message');const configured=$('route-log-script-url');if(configured&&!configured.value)configured.value=DEFAULT_READER_URL;$('route-log-test-connection')?.addEventListener('click',async()=>{try{const {url,apiKey}=connection();status.textContent='در حال بررسی اتصال…';const r=await requestReader(url,apiKey,'listSheets');const available=new Set((r.sheets||[]).map(s=>s.name));const missing=REQUIRED_SHEETS.filter(n=>!available.has(n));status.textContent=missing.length?'اتصال برقرار است؛ اما این تب‌ها در Reader مجاز نیستند یا وجود ندارند: '+missing.join('، '):'اتصال موفق؛ هر ۷ تب لازم در دسترس است.';}catch(e){status.textContent='اتصال ناموفق: '+e.message;}});$('route-log-run').addEventListener('click',async()=>{const raw=$('route-log-input').value.trim();if(!raw){status.textContent='ابتدا متن لاگ را وارد کنید.';return;}const seq=++token;let p;try{p=parse(raw);if(!p.routes.length&&!p.meta['Hedwig Shipment Id']&&!p.success)throw Error('ساختار لاگ شناخته نشد.');render(p);status.textContent='در حال تطبیق شناسه‌ها با Apps Script خصوصی DataSets…';const result=await resolve(p,read,message=>{if(seq===token)status.textContent=message;});if(seq!==token)return;render(p,result);status.textContent=result.fail.length?'تحلیل انجام شد، اما بعضی منابع در دسترس نبودند؛ جزئیات تطبیق را ببینید.':'تطبیق با DataSets کامل شد؛ نام‌های موجود جایگزین شدند.';}catch(e){if(seq===token)status.textContent=e.message;}});$('route-log-clear').addEventListener('click',()=>{token++;$('route-log-input').value='';$('route-log-reference').value='';$('route-log-output').replaceChildren();status.textContent='';});$('route-log-ref-check').addEventListener('click',()=>{const ref=$('route-log-reference').value.trim();status.textContent=ref?'دریافت مستقیم لاگ با Reference هنوز متصل نیست؛ متن لاگ این رفرنس را از پنل کپی و تحلیل کنید.':'رفرنس را وارد کنید.';});}};
+  window.RouteEngineLog={parse,collect,resolve,render,init(read){let token=0;const status=$('route-log-message');const configured=$('route-log-script-url');if(configured&&!configured.value)configured.value=DEFAULT_READER_URL;$('route-log-test-connection')?.addEventListener('click',async()=>{try{const {url}=connection();status.textContent='در حال بررسی اتصال…';const r=await requestReader(url,null,'listSheets');const available=new Set((r.sheets||[]).map(s=>s.name));const missing=REQUIRED_SHEETS.filter(n=>!available.has(n));status.textContent=missing.length?'اتصال برقرار است؛ اما این تب‌ها در Reader مجاز نیستند یا وجود ندارند: '+missing.join('، '):'اتصال موفق؛ هر ۷ تب لازم در دسترس است.';}catch(e){status.textContent='اتصال ناموفق: '+e.message;}});$('route-log-run').addEventListener('click',async()=>{const raw=$('route-log-input').value.trim();if(!raw){status.textContent='ابتدا متن لاگ را وارد کنید.';return;}const seq=++token;let p;try{p=parse(raw);if(!p.routes.length&&!p.meta['Hedwig Shipment Id']&&!p.success)throw Error('ساختار لاگ شناخته نشد.');render(p);status.textContent='در حال تطبیق شناسه‌ها با Apps Script خصوصی DataSets…';const result=await resolve(p,read,message=>{if(seq===token)status.textContent=message;});if(seq!==token)return;render(p,result);status.textContent=result.fail.length?'تحلیل انجام شد، اما بعضی منابع در دسترس نبودند؛ جزئیات تطبیق را ببینید.':'تطبیق با DataSets کامل شد؛ نام‌های موجود جایگزین شدند.';}catch(e){if(seq===token)status.textContent=e.message;}});$('route-log-clear').addEventListener('click',()=>{token++;$('route-log-input').value='';$('route-log-reference').value='';$('route-log-output').replaceChildren();status.textContent='';});$('route-log-ref-check').addEventListener('click',()=>{const ref=$('route-log-reference').value.trim();status.textContent=ref?'دریافت مستقیم لاگ با Reference هنوز متصل نیست؛ متن لاگ این رفرنس را از پنل کپی و تحلیل کنید.':'رفرنس را وارد کنید.';});}};
 })();

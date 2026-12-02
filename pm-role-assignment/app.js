@@ -11,6 +11,7 @@ async function hostCall(method,args={}){const r=await bridge('platform.call',{me
 async function workflow(steps){const result=await hostMessage({type:'RUN_UNIVERSAL_WORKFLOW',op:'pm-role-assignment',definition:{id:'pm-role-assignment',engineMode:'universal',workflow:steps},inputs:{},runId:'pmra-'+Date.now()+'-'+(++sequence)});return result.result||{};}
 async function dom(op,selector='',opts={}){const command={op,...(selector?{selector}:{}),...opts};const r=await workflow([{type:'dom',session,command,storeAs:'result.value'}]);return r.value;}
 const nap=ms=>new Promise(r=>setTimeout(r,ms));
+const compareVersions=(a,b)=>{const aa=String(a).split('.').map(Number),bb=b.split('.').map(Number);for(let i=0;i<3;i++){if((aa[i]||0)!==(bb[i]||0))return (aa[i]||0)-(bb[i]||0)}return 0;};
 function log(text){const e=$('log');if(e.textContent==='هنوز اجرایی انجام نشده است.')e.textContent='';e.textContent+=text+'\n';e.scrollTop=e.scrollHeight;}
 function banner(text,bad=false){$('summary').textContent=text;$('summary').className='banner '+(bad?'error':'ok');}
 function update(){const done=reports.length;$('done').textContent=done;$('success').textContent=reports.filter(x=>x.status==='ثبت تایید شد').length;$('errors').textContent=reports.filter(x=>!['ثبت تایید شد','از قبل موجود'].includes(x.status)).length;$('total').textContent=rows.length;$('progress').value=rows.length?done/rows.length*100:0;}
@@ -20,9 +21,9 @@ $('open').onclick=async()=>{try{await hostCall('tabs.open',{url:URL_PM,active:tr
 $('file').onchange=async()=>{rows=[];reports=[];rowCells.clear();$('preview').replaceChildren();try{const file=$('file').files?.[0];if(!file)throw new Error('فایل انتخاب نشده');const matrix=await readSheet(file);const header=locate(matrix);if(!header)throw new Error('چهار ستون مورد انتظار در ۳۰ ردیف اول پیدا نشد.');rows=matrix.slice(header.header+1).map((r,i)=>({line:header.header+i+2,values:header.idx.map(j=>String(r[j]??'').trim())})).filter(r=>r.values.some(Boolean));$('loaded').textContent=`${rows.length} ردیف از ${file.name} آماده شد.`;for(const r of rows){const tr=document.createElement('tr');for(const val of [r.line,...r.values]){const td=document.createElement('td');td.textContent=String(val);tr.append(td)}const st=document.createElement('td'),desc=document.createElement('td');tr.append(st,desc);rowCells.set(r.line,[st,desc]);setRowState(r,'pending');$('preview').append(tr)}if(!rows.length)throw new Error('داده‌ای برای ثبت در فایل پیدا نشد');}catch(e){$('loaded').textContent='خطای فایل: '+e.message;rows=[];}update();};
 $('stop').onclick=()=>{stop=true;$('stop').disabled=true;log('درخواست توقف ثبت شد؛ عملیات پس از ردیف جاری متوقف می‌شود.');};
 function lock(v){busy=v;$('start').disabled=v;$('file').disabled=v;$('stop').disabled=!v;}
-async function openSession(){session='pmra_'+Date.now()+'_'+Math.floor(Math.random()*10000);await workflow([{type:'tab.open',session,url:URL_PM,active:true,timeoutMs:30000}]);await until(async()=>await dom('exists','#addBtn'),30000,'صفحه PM آماده نشد. لطفاً ابتدا در پنل وارد حساب شوید.');}
+async function openSession(){session='pmra_'+Date.now()+'_'+Math.floor(Math.random()*10000);await workflow([{type:'tab.open',session,url:URL_PM,active:false,timeoutMs:30000}]);await until(async()=>await dom('exists','#addBtn'),30000,'صفحه PM آماده نشد. لطفاً ابتدا در پنل وارد حساب شوید.');}
 async function closeSession(){if(!session)return;try{await workflow([{type:'tab.close',session}])}catch(_){/* may be closed by the user */}session='';}
-async function recover(){await workflow([{type:'tab.navigate',session,url:URL_PM,active:true,timeoutMs:30000}]);await until(async()=>await dom('exists','#addBtn'),30000,'بازگشت به صفحه درخواست‌کنندگان ناموفق بود.');}
+async function recover(){await workflow([{type:'tab.navigate',session,url:URL_PM,active:false,timeoutMs:30000}]);await until(async()=>await dom('exists','#addBtn'),30000,'بازگشت به صفحه درخواست‌کنندگان ناموفق بود.');}
 async function until(fn,ms,msg,interval=350){const end=Date.now()+ms;while(Date.now()<end){try{const x=await fn();if(x)return x}catch(_){/* navigation/async Select2 */}await nap(interval)}throw new Error(msg);}
 async function readTable(){const count=Number(await dom('count','table'))||0;for(let i=0;i<Math.min(count,12);i++){const r=await dom('table','table',{index:i});const keys=(r?.headers||[]).map(norm),idx=names.map(n=>keys.indexOf(norm(n)));if(idx.every(x=>x>=0))return (r.rows||[]).map(row=>idx.map(j=>norm(row[j])));}throw new Error('جدول درخواست‌کنندگان با چهار ستون اصلی پیدا نشد.');}
 async function selectExact(value,index){
@@ -30,16 +31,22 @@ async function selectExact(value,index){
  let selector=base;let count=Number(await dom('count',selector))||0;
  if(count!==4){selector='.select2-selection';count=Number(await dom('count',selector))||0;}
  if(count!==4)throw new Error(`چهار فیلد Select2 قابل شناسایی نیست (یافت‌شده: ${count}).`);
- await dom('click',selector,{index});
- const search='.select2-container--open .select2-search__field';
- await until(async()=>await dom('exists',search),5000,'کادر جستجوی Select2 ظاهر نشد.');
- await dom('fill',search,{value});
+ // Select2 opens on MOUSEDOWN, not HTMLElement.click(). Using the Host's
+ // generic mouseDown action is necessary to reproduce the reference extension.
+ await dom('mouseDown',selector,{index});
  const options='.select2-container--open .select2-results__option:not(.select2-results__message):not([aria-disabled="true"])';
+ const search='.select2-container--open .select2-search__field';
+ await until(async()=>await dom('exists','.select2-container--open .select2-results'),10000,'فهرست انتخاب Select2 باز نشد.');
+ // Some Select2 controls have search disabled; in that case inspect options directly.
+ if(await dom('exists',search))await dom('fill',search,{value});
  let matched=[];
- await until(async()=>{const n=Number(await dom('count',options))||0;matched=[];for(let i=0;i<Math.min(n,60);i++){const t=await dom('text',options,{index:i});if(norm(t)===norm(value))matched.push(i);}return matched.length>0;},8500,`گزینه دقیق «${value}» در پنل پیدا نشد.`);
+ await until(async()=>{const n=Number(await dom('count',options))||0;matched=[];
+   for(let i=0;i<Math.min(n,120);i++){const t=await dom('text',options,{index:i});if(norm(t)===norm(value))matched.push(i)}
+   return matched.length>0;
+ },12000,`گزینه دقیق «${value}» در پنل پیدا نشد.`);
  if(matched.length!==1)throw new Error(`گزینه «${value}» تکراری است؛ انتخاب انجام نشد.`);
- await dom('click',options,{index:matched[0]});
- await until(async()=>{const t=await dom('text','.select2-selection__rendered',{index});return norm(t).replace(/^×\s*/,'')===norm(value);},5000,`فیلد ${names[index]} پس از انتخاب تأیید نشد.`);
+ await dom('mouseUp',options,{index:matched[0]});
+ await until(async()=>{const text=await dom('text','.select2-selection__rendered',{index});return norm(text).replace(/^×\s*/,'')===norm(value)},7000,`فیلد ${names[index]} پس از انتخاب تأیید نشد.`);
 }
 async function saveRow(values){
  await dom('click','#addBtn');await until(async()=>{const n=Number(await dom('count','.select2-selection'))||0;return n===4;},9000,'فرم انتخاب درخواست‌کننده باز نشد.');
@@ -57,7 +64,7 @@ async function saveRow(values){
 }
 $('start').onclick=async()=>{if(busy||!rows.length){banner('ابتدا فایل معتبر بارگذاری کنید.',true);return;}
  stop=false;reports=[];for(const r of rows)setRowState(r,'pending');update();$('log').textContent='';lock(true);let fatal=false;
- try{const origin='https://pm.digiexpress.ir/*';const grant=await hostCall('permissions.request',{origins:[origin]});if(grant?.value!==true&&grant!==true){const has=await hostCall('permissions.contains',{origins:[origin]});if(has?.value!==true&&has!==true)throw new Error('مجوز دسترسی به پنل PM داده نشده است.');}const p=await hostCall('platform.info');if(!p?.hostVersion)throw new Error('Stable Host در دسترس نیست.');await openSession();log('صفحه درخواست‌کنندگان آماده شد.');
+ try{const origin='https://pm.digiexpress.ir/*';const grant=await hostCall('permissions.request',{origins:[origin]});if(grant?.value!==true&&grant!==true){const has=await hostCall('permissions.contains',{origins:[origin]});if(has?.value!==true&&has!==true)throw new Error('مجوز دسترسی به پنل PM داده نشده است.');}const p=await hostCall('platform.info');if(!p?.hostVersion)throw new Error('Stable Host در دسترس نیست.');if(compareVersions(p.hostVersion,'13.0.26')<0)throw new Error('برای انتخاب صحیح Select2، Host 13.0.26 لازم است؛ عملیات آغاز نشد.');await openSession();log('صفحه درخواست‌کنندگان آماده شد.');
  for(const row of rows){if(stop)break;setRowState(row,'running','در حال بررسی در پنل PM…');log(`در حال بررسی ردیف ${row.line}…`);
  if(row.values.some(x=>!x)){report(row,'رد شد','یکی از چهار فیلد خالی است.');continue;}
  try{const before=await readTable();const match=before.some(r=>r.every((x,i)=>x===norm(row.values[i])));if(match){report(row,'از قبل موجود','چهار مقدار در جدول فعلی تطبیق دارد.');continue;}

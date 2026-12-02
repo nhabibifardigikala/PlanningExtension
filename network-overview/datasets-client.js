@@ -39,7 +39,7 @@
   };
   const CORE=['Shipping Network','Shipping Network TD','Shipping Network Cap','new Shipping Point (DS)','Shipping Point TS (DS)','Shipping Point Cap','Pick-up Polygons'];
   const EXTRA=['Distribution Centers (LG)','DC Capacity (LG)','Flex MidMile TS','Flex Hub TS'];
-  let url=localStorage.getItem(STORE_URL)||DEFAULT_URL, apiKey='', counter=0, busy=false;
+  let url=localStorage.getItem(STORE_URL)||DEFAULT_URL, counter=0, busy=false;
   let authorizedSheets=[];
   const cache=new Map();
   const $=id=>document.getElementById(id);
@@ -47,8 +47,7 @@
   const fail=e=>e instanceof Error?e:new Error(String(e));
   function config(){
     if(!valid(url))throw Error('آدرس Reader باید HTTPS و منتهی به /exec باشد.');
-    if(apiKey.length<32)throw Error('اتصال احراز هویت نشده؛ کلید را فقط یک‌بار در تنظیمات ثبت کنید.');
-    return {url,apiKey};
+    return {url};
   }
   function bridge(method,args,timeoutMs=90000){return new Promise((resolve,reject)=>{
     const id='dx-datasets-'+Date.now()+'-'+(++counter);
@@ -60,7 +59,7 @@
   });}
   async function call(action,args={},override){
     const c=override||config();
-    const result=await bridge('runtime.sendMessage',{message:{type:'REMOTE_HTTP_REQUEST',request:{url:c.url,method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8','Accept':'application/json'},body:JSON.stringify({action,...args,apiKey:c.apiKey}),responseType:'json',credentials:'omit',timeoutMs:60000}}});
+    const result=await bridge('runtime.sendMessage',{message:{type:'REMOTE_HTTP_REQUEST',request:{url:c.url,method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8','Accept':'application/json'},body:JSON.stringify({action,...args}),responseType:'json',credentials:'omit',timeoutMs:60000}}});
     if(!result?.ok)throw Error(result?.error||'Reader HTTP error '+(result?.status||''));
     if(!result.data||result.data.ok!==true)throw Error(result?.data?.error||'Invalid Reader response');
     return result.data;
@@ -102,21 +101,9 @@
     const name=GID[String(gid)];if(!name)throw Error('Reader source not configured: '+gid);
     return readProjectedByName(name,columns,condition);
   }
-  async function restoreSaved(){
-    try{
-      const record=await bridge('storage.local.get',{keys:[STORE_AUTH]});
-      const credentials=record?.[STORE_AUTH];
-      if(credentials&&valid(credentials.url)&&typeof credentials.apiKey==='string'&&credentials.apiKey.length>=32){
-        url=credentials.url;apiKey=credentials.apiKey;return true;
-      }
-    }catch(e){console.warn('Reader credentials could not be restored from extension storage',e);}
-    return false;
-  }
-  async function storeSaved(){
-    await bridge('storage.local.set',{items:{[STORE_AUTH]:{url,apiKey}}});
-    localStorage.setItem(STORE_URL,url);
-  }
-  async function clearSaved(){await bridge('storage.local.remove',{keys:[STORE_AUTH]});apiKey='';cache.clear();}
+  async function restoreSaved(){return valid(url);}
+  async function storeSaved(){localStorage.setItem(STORE_URL,url);}
+  async function clearSaved(){localStorage.removeItem(STORE_URL);url=DEFAULT_URL;cache.clear();}
   function describeAvailable(){return authorizedSheets.slice();}
   async function readByName(name,columns,condition){
     if(!authorizedSheets.includes(name))throw Error('تب در Reader موجود یا مجاز نیست: '+name);
@@ -133,12 +120,12 @@
     authorizedSheets=(r.sheets||[]).map(s=>s.name).filter(Boolean);
     return r.sheets||[];
   }
-  function isConfigured(){return !!apiKey&&valid(url);}
+  function isConfigured(){return valid(url);}
   async function initSettings({onConnect}={}){
-    const u=$('ds-settings-url'),k=$('ds-settings-key'),status=$('ds-settings-status');
+    const u=$('ds-settings-url'),status=$('ds-settings-status');
     const list=$('ds-settings-sheets');
     const setStatus=message=>{status.textContent=message;};
-    const capture=()=>{url=u.value.trim();if(k.value.trim())apiKey=k.value.trim();};
+    const capture=()=>{url=u.value.trim();};
     function showSheets(sheets){
       if(!list)return;
       list.replaceChildren();
@@ -164,20 +151,20 @@
     $('ds-settings-apply').addEventListener('click',async()=>{
       if(busy)return;busy=true;capture();setStatus('در حال بررسی و ثبت اتصال در اکستنشن…');
       try{
-        await verify();await storeSaved();cache.clear();k.value='';if(setup)setup.open=false;
-        setStatus(`اتصال به‌صورت ماندگار در اکستنشن ذخیره شد؛ ${authorizedSheets.length} تب در دسترس است. در حال بارگذاری…`);
+        await verify();await storeSaved();cache.clear();
+        setStatus(`آدرس Reader ذخیره شد؛ ${authorizedSheets.length} تب در دسترس است. در حال بارگذاری…`);
         onConnect?.();
       }catch(e){setStatus('اتصال ذخیره نشد: '+e.message);}finally{busy=false;}
     });
     $('ds-settings-clear').addEventListener('click',async()=>{
-      try{await clearSaved();k.value='';authorizedSheets=[];showSheets([]);setStatus('اطلاعات اتصال ذخیره‌شده از اکستنشن پاک شد.');}
+      try{await clearSaved();authorizedSheets=[];showSheets([]);setStatus('آدرس Reader ذخیره‌شده پاک شد.');}
       catch(e){setStatus('پاک‌کردن اتصال ناموفق بود: '+e.message);}
     });
-    await restoreSaved();u.value=url;k.value='';const setup=$('ds-key-setup');if(setup)setup.open=!isConfigured();
+    await restoreSaved();u.value=url;
     if(isConfigured()){
-      setStatus('اتصال قبلی از حافظه اکستنشن بازیابی شد.');
-      try{await verify();}catch(e){setStatus('کلید ذخیره‌شده بازیابی شد ولی اتصال فعلاً پاسخ نداد: '+e.message);}
-    }else setStatus('اتصال ذخیره‌شده‌ای وجود ندارد. راه‌اندازی دستگاه جدید نیاز به تنظیم امن اعتبارنامه دارد.');
+      setStatus('Reader با آدرس تنظیم‌شده آماده بررسی است.');
+      try{await verify();}catch(e){setStatus('اتصال Reader پاسخ نداد: '+e.message);}
+    }else setStatus('آدرس معتبر Reader وارد نشده است.');
   }
   window.DXDataSets={config,call,readSheet,readByName,listAvailable,describeAvailable,isConfigured,initSettings};
 })();
