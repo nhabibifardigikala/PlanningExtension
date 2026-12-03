@@ -2,20 +2,25 @@
   "enabled": true,
   "handler": "generic",
   "requiresCredentials": false,
-  "description": "Close Drop Shipping capacity rows in controlled batches from manual input or Excel. Includes pause, resume, cancel and CSV reporting.",
-  "runLabel": "Open Drop Close Capacity",
+  "description": "Shipping Point, Delivery Network and Freeze Capacity workflow from v2.8. All capacity actions run inside the embedded Remote UI.",
+  "runLabel": "Open Capacity Assistant",
   "inputs": [
     {
       "name": "__dropCloseCapacityEmbedded",
       "label": "",
       "type": "text",
-      "showWhen": {"field": "__never__", "equals": "true"}
+      "showWhen": {
+        "field": "__never__",
+        "equals": "true"
+      }
     }
   ],
   "workflow": [],
   "successMessage": "Ready.",
   "runtimeContract": "stable-host-13",
   "businessLogicOwner": "remote",
-  "output": {"type": "internal"},
-  "minHostVersion": "13.0.17"
+  "output": {
+    "type": "internal"
+  },
+  "minHostVersion": "13.0.24"
 }

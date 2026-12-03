@@ -1,231 +1,94 @@
-// Remote iframe client: use the existing Stable Host bridge, not page chrome APIs.
-const pendingBridge = new Map();
-let bridgeSeq=0;
-window.addEventListener('message',e=>{
-  if(e.source!==window||e.origin!==location.origin||e.data?.type!=='DIGIEXPRESS_PLATFORM_RESULT')return;
-  const d=e.data,p=pendingBridge.get(d.requestId);if(!p)return;
-  clearTimeout(p.timer);pendingBridge.delete(d.requestId);d.ok?p.resolve(d.result):p.reject(Error(d.error||'Host bridge failed'));
-});
-function bridge(method,args={}){return new Promise((resolve,reject)=>{
-  const requestId=`closecap-${Date.now()}-${++bridgeSeq}-${Math.random().toString(36).slice(2)}`;
-  const timer=setTimeout(()=>{pendingBridge.delete(requestId);reject(Error('DigiExpress Host bridge timeout. Reopen DigiExpress.'));},Math.max(30000,Number(args.message?.timeoutMs||0)+30000));
-  pendingBridge.set(requestId,{resolve,reject,timer});
-  window.postMessage({type:'DIGIEXPRESS_PLATFORM_CALL',requestId,method,args},location.origin);
-});}
-const storage={get:keys=>bridge('storage.local.get',{keys}),set:items=>bridge('storage.local.set',{items}),remove:keys=>bridge('storage.local.remove',{keys})};
-const NETWORK_KEY='dropCloseCapacityV1';
-const POINT_KEY='dropClosePointV1';
+/* DigiExpress Drop Close Capacity 577: v2.8 Capacity Assistant workflow adapted to the
+ * stable Remote bridge. No legacy Close-to-zero automation is used here.
+ * Every edit is verified and no Save is automatically retried. */
+'use strict';
 const $=id=>document.getElementById(id);
-let activeMode='network';
-let importedNetwork=[];
-let importedPoint=[];
-let currentSession='';
-let processing=false;
-let pauseRequested=false;
-let cancelRequested=false;
+const MODES={point:{label:'Shipping Point',host:'drop-shipping.digikala.com',field:'Shipping Point'},network:{label:'Delivery Network',host:'flex.digikala.com',field:'Hub Network'},freeze:{label:'Freeze Capacity',host:'flex.digikala.com',field:'Hub Network'}};
+const state={mode:'point',items:{point:[],network:[],freeze:[]},invalid:{point:[],network:[],freeze:[]},busy:false,paused:false,abort:false,log:[],session:'',current:0,done:0,errors:0,seenSave:new Set()};
+const bridgePending=new Map();
+window.addEventListener('message',event=>{if(event.source!==window||event.origin!==location.origin)return;const d=event.data;if(d?.type!=='DIGIEXPRESS_PLATFORM_RESULT')return;const cb=bridgePending.get(d.requestId);if(!cb)return;bridgePending.delete(d.requestId);clearTimeout(cb.timer);if(d.ok===false)cb.reject(Error(d.error||'Host bridge error'));else cb.resolve(d.result??d.data??d);});
+let counter=0;
+function bridge(method,args={}){return new Promise((resolve,reject)=>{const requestId='dc577_'+Date.now()+'_'+(++counter);const timer=setTimeout(()=>{bridgePending.delete(requestId);reject(Error('پاسخ Host دریافت نشد.'));},180000);bridgePending.set(requestId,{resolve,reject,timer});window.postMessage({type:'DIGIEXPRESS_PLATFORM_CALL',requestId,method,args},location.origin);});}
+async function universal(workflow,inputs={}){const r=await bridge('runtime.sendMessage',{message:{type:'RUN_UNIVERSAL_WORKFLOW',op:'drop-close-capacity',definition:{id:'drop-close-capacity',workflow},inputs,timeoutMs:165000}});if(r?.ok===false)throw Error(r.error||'اجرای مرحله ناموفق بود');return r.context||r.result?.context||{};}
+function step(command,storeAs='out',softFail=false){return {type:'dom',session:state.session,command,storeAs,softFail};}
+async function dom(cmd,{soft=false}={}){try{const c=await universal([step(cmd,'value',soft)]);return c.value;}catch(e){if(soft)return null;throw e;}}
+async function count(sel){return Number(await dom({op:'count',selector:sel},{soft:true})||0)}
+async function attr(sel,name,index=0){return await dom({op:'attr',selector:sel,name,index},{soft:true})||''}
+async function text(sel,index=0){return String(await dom({op:'text',selector:sel,index},{soft:true})||'').trim()}
+async function snapshot(){return (await dom({op:'snapshot',maxText:5000},{soft:true}))||{}}
+async function waitSelector(selector,timeout=16000){await universal([{type:'dom.wait',session:state.session,selector,timeoutMs:timeout,intervalMs:300,error:'عنصر صفحه یافت نشد: '+selector}]);}
+async function navigate(url){await universal([{type:'tab.navigate',session:state.session,url,active:true,timeoutMs:60000}]);}
+async function open(url){state.session='dc577_'+Date.now();await universal([{type:'tab.open',session:state.session,url,active:true,timeoutMs:60000}]);}
+async function close(){if(state.session){try{await universal([{type:'tab.close',session:state.session}]);}catch(_){}state.session='';}}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const digits=s=>String(s??'').replace(/[۰-۹]/g,x=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(x))).replace(/[٠-٩]/g,x=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(x)));
+const norm=s=>digits(s).replace(/[\u200c\u200e\u200f]/g,' ').replace(/\s+/g,' ').trim();
+const token=s=>norm(s).toLowerCase().replace(/[\s_\-.*():/]+/g,'');
+function url(mode){let raw=$(mode+'Url').value.trim();let u;try{u=new URL(raw);}catch{throw Error('آدرس صفحه معتبر نیست');}if(u.protocol!=='https:'||u.hostname!==MODES[mode].host)throw Error('دامنه مجاز فقط '+MODES[mode].host+' است');return u.href;}
+function setStatus(s){$('status').textContent=s;$('stateLabel').textContent=state.busy?(state.paused?'متوقف':'در حال اجرا'):'آماده';}
+function record(status,item,recordId,message){const line={time:new Date().toLocaleTimeString('fa-IR'),status,mode:state.mode,point:item?.id||'',record:recordId||'',message};state.log.push(line);if(state.log.length>3000)state.log.shift();if(item){item.message=message;if(['Done','Error','Review','Preview'].includes(status))item.status=status;}render();}
+function currentItems(){return state.items[state.mode]}
+function render(){const items=currentItems(),invalid=state.invalid[state.mode];$('statTotal').textContent=items.length;$('statSuccess').textContent=items.filter(x=>x.status==='Done').length;$('statFail').textContent=items.filter(x=>['Error','Review'].includes(x.status)).length;$('statRunning').textContent=items.filter(x=>x.status==='In Progress').length;$('countLabel').textContent=state.current+'/'+items.length;$('progress').style.width=(items.length?Math.round(state.current/items.length*100):0)+'%';$('queueMeta').textContent=items.length+' معتبر · '+invalid.length+' نامعتبر';$('activeModeLabel').textContent=MODES[state.mode].label;$('start').disabled=state.busy||!items.length;$('pause').disabled=!state.busy;$('resume').style.display=state.paused?'inline-flex':'none';$('abort').disabled=!state.busy;const body=$('queueRows');body.replaceChildren();const entries=[...items.map(x=>({...x,valid:true})),...invalid.map(x=>({...x,valid:false}))].sort((a,b)=>a.row-b.row);if(!entries.length){body.innerHTML='<tr class="empty"><td colspan="6">فایل Excel را وارد کنید.</td></tr>';return;}for(const it of entries.slice(0,200)){let tr=document.createElement('tr');let values=[it.row,it.id||'—',state.mode==='freeze'?[it.fromDate||'—',it.toDate||'—'].join(' تا '):it.name||'—',state.mode==='freeze'?it.timeSlot||'همه':it.capacity??'—',it.valid?it.status||'Pending':'Error',it.valid?it.message||'':it.reason||''];values.forEach((v,i)=>{let td=document.createElement('td');td.textContent=String(v);if(i===4){let cls=String(v).toLowerCase().replace(/\s/g,'');td.className='pill '+(cls==='done'?'done':cls==='error'?'failed':cls==='inprogress'?'running':'pending');}if(i===5){td.className='msg';td.title=String(v);}tr.append(td)});body.append(tr);}if(entries.length>200){let tr=document.createElement('tr');let td=document.createElement('td');td.colSpan=6;td.textContent=`${entries.length-200} ردیف دیگر در گزارش وجود دارد`;tr.append(td);body.append(tr);}}
+function saveCSV(){const columns=['زمان','عملیات','وضعیت','شناسه هاب/پوینت','شناسه رکورد','شرح'];const rows=[columns,...state.log.map(x=>[x.time,x.mode,x.status,x.point,x.record,x.message])];let csv='\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(',')).join('\r\n');let a=document.createElement('a');let u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));a.href=u;a.download='digikala-capacity-report-v577.csv';a.click();setTimeout(()=>URL.revokeObjectURL(u),30000);}
+function requireSafeCapacity(item){if(!Number.isSafeInteger(Number(item.capacity))||Number(item.capacity)<0)throw Error('ظرفیت عدد صحیح غیرمنفی نیست');return String(item.capacity)}
+async function checkpoint(){if(state.abort)throw Error('OP_ABORT');while(state.paused){await sleep(300);if(state.abort)throw Error('OP_ABORT');}}
+async function loadFile(mode,file){if(!file)return;try{if(!/\.xlsx$/i.test(file.name))throw Error('فقط xlsx پشتیبانی می‌شود');const rows=await XlsxLite.read(file);const parsed=mode==='freeze'?FreezeUtils.parseFreezeRows(rows):CapacityParser.parseCapacityRows(rows,mode);state.items[mode]=mode==='freeze'?FreezeUtils.groupFreezeItems(parsed.items):parsed.items;state.invalid[mode]=parsed.invalid;state.items[mode].forEach(x=>{x.status='Pending';x.message='';});$(mode+'FileName').textContent=file.name+' · '+state.items[mode].length+' معتبر · '+parsed.invalid.length+' نامعتبر';state.mode=mode;selectMode(mode);setStatus(`${state.items[mode].length} شناسه آماده پردازش است.`);render();}catch(e){state.items[mode]=[];$(mode+'FileName').textContent='خطا: '+e.message;setStatus(e.message);render();}}
+for(const mode of Object.keys(MODES)){$(mode+'File').addEventListener('change',e=>loadFile(mode,e.target.files?.[0]));$(mode+'Url').addEventListener('change',()=>{try{const v=url(mode);bridge('storage.local.set',{items:{['drop577_'+mode+'Url']:v}}).catch(()=>{});}catch(e){setStatus(e.message)}})}
+function selectMode(mode){if(state.busy)return;state.mode=mode;document.querySelectorAll('[data-mode]').forEach(el=>el.classList.toggle('active',el.dataset.mode===mode));for(const key of Object.keys(MODES))$(key+'Mode').classList.toggle('active',key===mode);$('templateLink').href=mode==='point'?'template.xlsx':mode==='network'?'network-template.xlsx':'freeze-template.xlsx';$('templateLink').download=mode+'-capacity-template.xlsx';$('templateLink').textContent='⇩ تمپلیت '+MODES[mode].label;render();}
+document.querySelectorAll('[data-mode]').forEach(el=>el.addEventListener('click',()=>selectMode(el.dataset.mode)));
+$('report').onclick=saveCSV;
+$('clear').onclick=()=>{if(state.busy)return;state.items[state.mode]=[];state.invalid[state.mode]=[];render();setStatus('صف پاک شد.');};
+$('pause').onclick=()=>{state.paused=true;setStatus('پس از مرحله جاری متوقف می‌شود.');render();};
+$('resume').onclick=()=>{state.paused=false;setStatus('ادامه عملیات');render();};
+$('abort').onclick=()=>{state.abort=true;state.paused=false;setStatus('درخواست پایان ثبت شد.');};
 
-const digits=s=>String(s??'').replace(/[۰-۹]/g,c=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/[٠-٩]/g,c=>'٠١٢٣٤٥٦٧٨٩'.indexOf(c));
-const norm=s=>digits(s).trim().replace(/\u200c/g,' ').replace(/\s+/g,' ');
-function date(s,allowBlank=false){s=digits(s).trim().replace(/-/g,'/');if(allowBlank&&!s)return '';const m=s.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})$/);if(!m)throw Error('تاریخ نامعتبر: '+s);const y=+m[1],mo=+m[2],d=+m[3];if(y<1300||y>1499||mo<1||mo>12||d<1||d>31||(mo>6&&d>30)||(mo===12&&d>30))throw Error('تاریخ شمسی نامعتبر: '+s);return `${y}/${String(mo).padStart(2,'0')}/${String(d).padStart(2,'0')}`}
-function timeScope(v){const s=digits(v).trim().replace(/[–—−]/g,'-').replace(/\s+/g,'');if(!s)return '';const m=s.match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/);if(!m||+m[1]>23||+m[3]>23||+m[2]>59||+m[4]>59)throw Error('تایم اسکوپ نامعتبر: '+s+'؛ مثال: 09:00-12:00');return `${m[1].padStart(2,'0')}:${m[2]}-${m[3].padStart(2,'0')}:${m[4]}`}
-function csvRows(s){let rows=[],row=[],cell='',q=false;for(let i=0;i<s.length;i++){const c=s[i];if(c==='"'){if(q&&s[i+1]==='"'){cell+='"';i++}else q=!q}else if(c===','&&!q){row.push(cell);cell=''}else if((c==='\n'||c==='\r')&&!q){if(c==='\r'&&s[i+1]==='\n')i++;row.push(cell);if(row.some(x=>x.trim()))rows.push(row);row=[];cell=''}else cell+=c}row.push(cell);if(row.some(x=>x.trim()))rows.push(row);return rows}
+// Listing read: no arbitrary page JS. The host extracts table cells and scoped attributes.
+async function readTable(){const result=await dom({op:'table',selector:'table'});if(!result?.headers||!result.rows)throw Error('جدول نتایج خوانده نشد');return result;}
+function col(headers,...aliases){return headers.findIndex(h=>aliases.some(a=>token(h)===token(a)||token(h).includes(token(a))));}
+function getID(row){const raw=norm(row?.[0]);return raw.match(/\d+/)?.[0]||'';}
+function capacityFieldSelector(){return 'input[name="capacity"],input#capacity,input#id_capacity';}
+async function ensureField(){const selector=capacityFieldSelector();await waitSelector(selector,14000);const c=await count(selector);if(c!==1)throw Error('فیلد Capacity یکتا نیست؛ ثبت برای جلوگیری از خطا متوقف شد');return selector;}
+async function fieldValue(){const s=await ensureField();return String(await dom({op:'value',selector:s})??'').trim();}
+async function fillCapacity(value){const selector=await ensureField();await universal([step({op:'fill',selector,value:String(value)},'filled')]);let actual=await fieldValue();if(actual!==String(value))throw Error(`Capacity مقدار ${value} را نپذیرفت (خوانده شد: ${actual})`);}
+async function detailPage(href,listingUrl,mode){const u=new URL(href,listingUrl),base=new URL(listingUrl);if(u.origin!==base.origin)throw Error('آدرس Details متعلق به دامنه دیگری است');if(mode!=='point'&&!/^\/hubs\/capacity-slots\/item\/\d+\/?$/.test(u.pathname))throw Error('آدرس Details با شناسه شبکه مطابقت ندارد');await navigate(u.href);await ensureField();return u.href;}
+async function saveOnce(recordId,expected,detailUrl){const key=state.mode+':'+recordId+':'+expected;if(state.seenSave.has(key))throw Error('Save این رکورد قبلاً ارسال شده و تکرار ایمن نیست');state.seenSave.add(key);const before=await fieldValue();if(before!==String(expected))throw Error('ظرفیت پیش از ذخیره تغییر کرده است.');const saveSelector='button[type="submit"],input[type="submit"]';let n=await count(saveSelector);if(n!==1)throw Error('دکمه Save یکتا نیست؛ عملیات متوقف شد.');try{await universal([step({op:'click',selector:saveSelector},'clicked')]);}catch(e){throw Error('نتیجه Save نامشخص است؛ دوباره ارسال نشد: '+e.message)}await sleep(700);if($('verify').checked){await navigate(detailUrl);const actual=await fieldValue();if(actual!==String(expected))throw Error('Save ارسال شد ولی مقدار قابل تأیید نیست؛ مقدار جاری '+actual+'. ثبت مجدد ممنوع.');}}
+async function detailHrefs(t){const links='table tbody tr a[href*="/hubs/capacity-slots/item/"]';const n=await count(links);const urls=[];for(let i=0;i<n;i++){let href=await attr(links,'href',i);if(href&&/\/hubs\/capacity-slots\/item\/\d+\/?/.test(href))urls.push({href,id:href.match(/\/item\/(\d+)/)?.[1]||'',index:i});}return urls;}
+async function networkPage(item,mode,pageUrl){await navigate(pageUrl);await waitSelector('table tbody tr',18000);let table=await readTable();const idx=col(table.headers,'hub network id');if(idx<0)throw Error('ستون HUB NETWORK ID یافت نشد؛ هیچ تغییری انجام نشد');let dateIndex=col(table.headers,'date'),slotIndex=col(table.headers,'time slot'),cIndex=col(table.headers,'consignor reserved capacity'),sIndex=col(table.headers,'shipping reserved capacity'),dIndex=col(table.headers,'driver reserved capacity');const links=await detailHrefs(table);const matching=[];for(let i=0;i<table.rows.length;i++){let row=table.rows[i],hub=norm(row[idx]);if(hub!==item.id)continue;const href=await attr(`table tbody tr:nth-child(${i+1}) a[href*="/hubs/capacity-slots/item/"]`,'href');const id=href?.match(/\/item\/(\d+)/)?.[1];if(!href||!id)throw Error('لینک Details برای ردیف تأییدشده پیدا نشد');const record={id,href,date:dateIndex>=0?row[dateIndex]:'',timeSlot:slotIndex>=0?row[slotIndex]:'',consignorReserved:cIndex>=0?row[cIndex]:'',shippingReserved:sIndex>=0?row[sIndex]:'',driverReserved:dIndex>=0?row[dIndex]:''};if(mode==='freeze'&&!FreezeUtils.freezeRowMatches(item,record))continue;matching.push(record);}if(table.rows.length&&!matching.length&&mode==='network')throw Error('هیچ ردیفی با HUB NETWORK ID انتخاب‌شده تأیید نشد');return {records:matching,table,signature:table.rows.map(r=>getID(r)).join('|')};}
+async function allNetworkRecords(item,mode,base){const u=new URL(base);u.searchParams.set('hub_network_id',item.id);u.searchParams.delete('page');let page=u.href;const visited=new Set(),ids=new Set(),results=[];for(let i=0;i<150;i++){await checkpoint();if(visited.has(page))throw Error('صفحه‌بندی حلقه شده است');visited.add(page);const info=await networkPage(item,mode,page);for(const r of info.records){if(ids.has(r.id))throw Error('شناسه رکورد در صفحات تکرار شد؛ متوقف شد');ids.add(r.id);results.push({...r,listingUrl:page});}const sel='ul.pagination a[rel="next"],ul.uk-pagination a[rel="next"],a[rel="next"]';let next=await attr(sel,'href');if(!next){const candidates='ul.pagination a,ul.uk-pagination a';let n=await count(candidates);for(let j=0;j<n;j++){let label=await text(candidates,j);if(/^(next|بعدی|›|»|→)/i.test(label)){next=await attr(candidates,'href',j);break;}}}if(!next||next==='#')return results;const nu=new URL(next,page);if(nu.origin!==u.origin||!nu.pathname.startsWith(u.pathname))throw Error('لینک صفحه بعد نامعتبر است');if(nu.searchParams.get('hub_network_id')!==item.id)nu.searchParams.set('hub_network_id',item.id);page=nu.href;}throw Error('صفحه‌بندی بیش از ۱۵۰ صفحه است؛ توقف ایمن');}
+async function editNetworkRecord(item,r,mode,dry){await checkpoint();await detailPage(r.href,r.listingUrl,mode);const original=await fieldValue();if(!/^\d+$/.test(digits(original)))throw Error('Capacity فعلی عدد صحیح نیست');if(dry){record('Preview',item,r.id,`فقط بررسی شد · ظرفیت قبلی ${original}`);return;}let wanted=requireSafeCapacity(item);if(original===wanted){record('Done',item,r.id,'ظرفیت از قبل برابر مقدار درخواستی است');return;}await fillCapacity(wanted);const detail=(await snapshot()).url;if(!detail)throw Error('URL فرم Details خوانده نشد');await saveOnce(r.id,wanted,detail);record('Done',item,r.id,`ظرفیت ${original} ← ${wanted}، تأیید شد`);}
+async function freezeNetworkRecord(item,r,dry){await checkpoint();await detailPage(r.href,r.listingUrl,'freeze');const old=await fieldValue();if(!/^\d+$/.test(digits(old)))throw Error('Capacity فعلی نامعتبر است');if(dry){record('Preview',item,r.id,`فیلتر تاریخ و تایم صحیح · ظرفیت فعلی ${old} · Save نشد`);return;}const maxReserve=Math.max(0,...['consignorReserved','shippingReserved','driverReserved'].map(k=>Number(digits(r[k]).replace(/[,٬،\s]/g,''))).filter(Number.isFinite));if(maxReserve<=1||Number(old)<=1)throw Error('آزمایش ۱ امن نیست: رزرو و Capacity باید بزرگ‌تر از ۱ باشند');await fillCapacity('1');const detail=(await snapshot()).url;if(!detail)throw Error('URL فرم Details خوانده نشد');const key='freeze-probe:'+r.id;if(state.seenSave.has(key))throw Error('آزمایش ۱ قبلاً انجام شده، تکرار ممنوع');state.seenSave.add(key);let save='button[type="submit"],input[type="submit"]';if(await count(save)!==1)throw Error('دکمه Save یکتا نیست');try{await universal([step({op:'click',selector:save},'probe')]);}catch(e){throw Error('نتیجه Save آزمایشی نامشخص، متوقف شد: '+e.message);}await sleep(700);const alertText=[await text('.uk-alert-danger'),await text('.alert-danger'),await text('[role="alert"]'),(await dom({op:'snapshot',maxText:35000},{soft:true}))?.text||''].filter(Boolean).join(' | ');let match=digits(alertText).match(/capacity\s+of\s+capacity\s+slot\s+(\d+)\s+cannot\s+be\s+less\s+than\s+(\d+)\s*\(already reserved by a consignor\)/i);if(!match||match[1]!==r.id)throw Error('پیام حداقل رزرو برای همین رکورد تأیید نشد؛ احتمال ثبت ۱ را دستی بررسی کنید');const minimum=FreezeUtils.parseMinCapacity(match[0],r.id);if(!minimum)throw Error('عدد حداقل رزرو معتبر نبود');await fillCapacity(String(minimum));await saveOnce(r.id,String(minimum),detail);record('Done',item,r.id,`فریز ظرفیت ${old} ← ${minimum}، تأیید شد`);}
 
-function makeNetworkItem(network,from,to,time,sourceRow){network=digits(network).trim();from=date(from);to=date(to);time=timeScope(time);if(!/^\d+$/.test(network)||from>to)throw Error('شناسه شبکه یا بازه تاریخ نامعتبر است');networkRange(from,to);return {network,from,to,time,sourceRow,status:'pending',completed:0,closedIds:[],message:''}}
-function parseNetwork(rows){if(!rows.length)throw Error('فایل خالی است');const h=rows[0].map(x=>String(x||'').trim().toLowerCase());const cols=['network_id','from_date','to_date'].map(x=>h.indexOf(x));if(cols.some(x=>x<0))throw Error('ستون‌ها باید network_id, from_date, to_date باشند');return rows.slice(1).filter(r=>r.some(x=>String(x||'').trim())).map((r,i)=>{try{return makeNetworkItem(r[cols[0]],r[cols[1]],r[cols[2]],h.includes('time_scope')?r[h.indexOf('time_scope')]:'',i+2)}catch(e){throw Error(`ردیف اکسل ${i+2}: ${e.message}`)}})}
-
-const POINT_TYPES=['In-person-outbound','In-person-inbound','Outbound','Inbound','Depot'];
-const yes=v=>['بله','yes','y','true','1'].includes(norm(v).toLowerCase());
-function parsePoint(rows){if(!rows||rows.length<2)throw Error('فایل اکسل باید حداقل یک ردیف اطلاعات داشته باشد');const headers=rows[0].map(x=>norm(x).toLowerCase());const find=(...names)=>headers.findIndex(h=>names.includes(h));const idCol=find('id','shipping_point_id','shipping point id');const dateCol=find('date');const timeCol=find('time scope','time_scope','timescope');if(idCol<0)throw Error('ستون ID در تمپلیت پیدا نشد');const typeCols=POINT_TYPES.map(t=>({type:t,index:find(t.toLowerCase())}));if(typeCols.every(x=>x.index<0))throw Error('ستون‌های Type در تمپلیت پیدا نشدند');return rows.slice(1).filter(r=>r.some(v=>String(v??'').trim())).map((r,i)=>{const id=digits(r[idCol]).trim();if(!/^\d+$/.test(id))throw Error(`ردیف اکسل ${i+2}: شناسه ID نامعتبر است`);const types=typeCols.filter(x=>x.index>=0&&yes(r[x.index])).map(x=>x.type);if(!types.length)throw Error(`ردیف اکسل ${i+2}: حداقل یک Type باید مقدار «بله» داشته باشد`);let d='',t='';try{d=dateCol>=0?date(r[dateCol],true):'';t=timeCol>=0?timeScope(r[timeCol]):''}catch(e){throw Error(`ردیف اکسل ${i+2}: ${e.message}`)}return {shippingPointId:id,date:d,timeScope:t,types,sourceRow:i+2,status:'pending',closedIds:[],completed:0,message:''}})}
-
-function stateKey(){return activeMode==='point'?POINT_KEY:NETWORK_KEY}
-function imported(){return activeMode==='point'?importedPoint:importedNetwork}
-async function getState(mode=activeMode){const key=mode==='point'?POINT_KEY:NETWORK_KEY;const x=await storage.get(key);return x?.[key]||null}
-async function saveState(state,mode=activeMode){const key=mode==='point'?POINT_KEY:NETWORK_KEY;await storage.set({[key]:state});if(mode===activeMode)renderState(state)}
-async function clearState(mode=activeMode){const key=mode==='point'?POINT_KEY:NETWORK_KEY;await storage.remove(key);if(mode===activeMode)renderState(null)}
-
-async function universal(definition,inputs={}){const r=await bridge('runtime.sendMessage',{message:{type:'RUN_UNIVERSAL_WORKFLOW',op:'drop-close-capacity',definition,inputs,timeoutMs:150000}});if(!r?.ok)throw new Error(r?.error||'Browser automation failed.');return r.context||{}}
-async function openSession(session,url){return universal({id:'drop-close-capacity',workflow:[{type:'tab.open',session,url,active:true,timeoutMs:60000},{type:'dom.wait',session,selector:'table tbody tr',timeoutMs:45000,intervalMs:350,error:'جدول ظرفیت بارگذاری نشد.'},{type:'dom',session,command:{op:'table',selector:'table'},storeAs:'table'}]})}
-async function closeSession(session){if(!session)return;try{await universal({id:'drop-close-capacity',workflow:[{type:'tab.close',session}]})}catch(_){}}
-async function domValue(session,command){const c=await universal({id:'drop-close-capacity',workflow:[{type:'dom',session,command,storeAs:'value'}]});return c.value}
-async function tableNow(session){const c=await universal({id:'drop-close-capacity',workflow:[{type:'dom.wait',session,selector:'table tbody tr',timeoutMs:30000,intervalMs:300,error:'جدول ظرفیت پس از عملیات در دسترس نیست.'},{type:'dom',session,command:{op:'table',selector:'table'},storeAs:'table'}]});return c.table||{headers:[],rows:[]}}
-async function findActionSelector(session,rowNumber){
-  const base=`table tbody tr:nth-child(${rowNumber}) td:last-child`;
-  const controls=`${base} :is(button,a,[role="button"])`;
-  const count=Number(await domValue(session,{op:'count',selector:controls})||0);
-  if(!count)return '';
-  
-  // Reference v8.2 uses the final action only when its SVG identifies the close cross.
-  const html=String(await domValue(session,{op:'html',selector:controls,index:count-1})||'');
-  const cross=/M16[, ]16\s*L4[, ]4/i.test(html)&&/M16[, ]4\s*L4[, ]16/i.test(html);
-  if(!cross)return '';
-  return {selector:controls,index:count-1};
-}
-async function clickExactOkIfPresent(session,network=false){const selector=network?'.uk-modal.uk-open button.uk-button.uk-button-primary, .uk-modal[aria-hidden="false"] button.uk-button.uk-button-primary':'button.uk-button.uk-button-primary';const count=Number(await domValue(session,{op:'count',selector})||0);for(let i=0;i<count;i++){const text=String(await domValue(session,{op:'text',selector,index:i})||'').trim();if(/^ok$/i.test(text)){await universal({id:'drop-close-capacity',workflow:[{type:'dom',session,command:{op:'click',selector,index:i}}]});return true}}return false}
-async function clickClose(session,rowNumber,id,network=false){
-  const table=await tableNow(session);if(genericRowId(table.rows?.[rowNumber-1])!==String(id))throw Error('Row changed before Close; stopped for safety.');
-  const action=await findActionSelector(session,rowNumber);if(!action)return false;const again=await tableNow(session);if(genericRowId(again.rows?.[rowNumber-1])!==String(id))throw Error('Row shifted before click.');
-  await universal({id:'drop-close-capacity',workflow:[{type:'dom',session,command:{op:'armConfirmOnce',timeoutMs:7000}},{type:'dom',session,command:{op:'click',...action}},{type:'sleep',ms:650}]});
-  if(!network)await clickExactOkIfPresent(session).catch(()=>false);return true;
-}
-async function isNetworkClosed(session,rowNumber,row){
-  const table=await tableNow(session),id=genericRowId(row);
-  const idx=table.rows.findIndex(r=>genericRowId(r)===id);
-  if(idx<0)return false;
-  const col=table.headers.findIndex(h=>norm(h).toLowerCase()==='closed');
-  if(col<0)throw Error('CLOSED column not found; stopped for safety.');
-  const value=String(table.rows[idx][col]||'').trim().toLowerCase();
-  if(/✓|✔|checkmark/.test(value)||/^(closed|yes|true)$/.test(value))return true;
-  const h=String(await domValue(session,{op:'html',selector:`table tbody tr:nth-child(${idx+1}) td:nth-child(${col+1})`})||'');
-  const again=await tableNow(session);if(genericRowId(again.rows[idx])!==id)return false;
-  return /data-svg=["']check["']|uk-icon-check|(?:uk-icon|icon)=["'](?:icon:\s*)?check(?:[;"'])/i.test(h);
-}
-
-function normDate(v){return digits(v).replace(/-/g,'/').replace(/\b(\d{4})\/(\d{1,2})\/(\d{1,2})\b/g,(_,y,m,d)=>`${y}/${m.padStart(2,'0')}/${d.padStart(2,'0')}`)}
-function normScope(v){return digits(v).replace(/[–—−]/g,'-').replace(/\s+/g,'').replace(/(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})/,(_,a,b,c,d)=>`${a.padStart(2,'0')}:${b}-${c.padStart(2,'0')}:${d.padStart(2,'0')}`)}
-function networkRowDate(row){return (normDate(row?.[3]||'').match(/(?:13|14|19|20)\d{2}\/\d{2}\/\d{2}/)||[])[0]||''}
-function genericRowId(row){return digits(row?.[0]||'').match(/\d+/)?.[0]||''}
-function networkRowScope(row){return normScope(row?.[2]||'')}
-function networkClosed(row){const s=String(row?.[13]||'').toLowerCase();return /✓|✔|checkmark/.test(s)||/^(closed|yes|true)$/.test(s.trim())}
-function capacityNumber(v){const raw=digits(v).replace(/[\s,٬]/g,'').trim();return raw===''?NaN:Number(raw)}
-function pointCapacity(row){return capacityNumber(row?.[6]||'')}
-function pointType(row){return norm(row?.[2]||'').toLowerCase()}
-function pointDate(row){return (normDate(row?.[3]||'').match(/(?:13|14|19|20)\d{2}\/\d{2}\/\d{2}/)||[])[0]||''}
-function pointScope(row){return normScope(row?.[4]||'')}
-function pointMatches(row,x){return x.types.some(t=>pointType(row)===norm(t).toLowerCase())&&(!x.date||pointDate(row)===x.date)&&(!x.timeScope||pointScope(row)===x.timeScope)}
-
-async function closeNetworkRow(session,rowNumber,id){
-  if(!await clickClose(session,rowNumber,id,true))return {ok:false,message:'Close cross not found; stopped for manual verification.'};
-  let modalConfirmed=false;const deadline=Date.now()+35000;
-  while(Date.now()<deadline){if(cancelRequested)return {ok:false,message:'Cancelled'};await new Promise(r=>setTimeout(r,800));
-    try{if(!modalConfirmed)modalConfirmed=await clickExactOkIfPresent(session,true);const table=await tableNow(session);const idx=table.rows.findIndex(r=>genericRowId(r)===String(id));if(idx>=0&&await isNetworkClosed(session,idx+1,table.rows[idx]))return {ok:true,message:'CLOSED confirmed.'};}catch(_){}
-  }
-  return {ok:false,message:`CLOSED not confirmed for ${id}; stopped.`};
-}
-async function closePointRow(session,rowNumber,id,beforeCapacity){
-  if(!Number.isFinite(beforeCapacity)||beforeCapacity<=0)return {ok:false,message:'Invalid capacity; stopped.'};
-  if(!await clickClose(session,rowNumber,id))return {ok:false,message:'Close cross not found; stopped for manual verification.'};
-  const deadline=Date.now()+28000;while(Date.now()<deadline){if(cancelRequested)return {ok:false,message:'Cancelled'};await new Promise(r=>setTimeout(r,900));try{const table=await tableNow(session);const idx=table.rows.findIndex(r=>genericRowId(r)===String(id));if(idx>=0&&pointCapacity(table.rows[idx])===0)return {ok:true,message:`Capacity ${beforeCapacity} -> 0 confirmed.`};}catch(_){}}
-  return {ok:false,message:`Capacity zero not confirmed for ${id}; stopped.`};
-}
-
-function statusClass(v){return ['done','finished'].includes(v)?'done':v==='running'?'running':['paused','cancelled','failed'].includes(v)?'paused':'pending'}
-function statusText(v){return v==='done'?'تکمیل':v==='running'?'در حال اجرا':v==='paused'?'متوقف':v==='cancelled'?'لغو شده':'در انتظار'}
-function setStatus(text){$('status').textContent=text}
-function queueHeaders(){return activeMode==='point'?['#','Point ID','Date','Time Scope','Types','وضعیت','بسته‌شده','پیام']:['#','Network ID','از','تا','Time Scope','وضعیت','بسته‌شده','پیام']}
-function renderQueueTable(state){const rows=state?.items?.length?state.items:imported();$('queueMeta').textContent=`${rows.length} مورد`;$('queueHead').innerHTML='<tr>'+queueHeaders().map(h=>`<th>${h}</th>`).join('')+'</tr>';const body=$('queueRows');if(!rows.length){body.innerHTML='<tr class="empty"><td colspan="8">هنوز موردی به صف اضافه نشده است.</td></tr>';return}body.innerHTML=rows.map((x,i)=>activeMode==='point'?`<tr><td>${i+1}</td><td>${x.shippingPointId||'-'}</td><td>${x.date||'همه'}</td><td>${x.timeScope||'همه'}</td><td>${(x.types||[]).join(' · ')}</td><td><span class="pill ${statusClass(x.status)}">${statusText(x.status)}</span></td><td>${Number(x.completed||0)}</td><td class="msg" title="${String(x.message||'').replace(/"/g,'&quot;')}">${x.message||'-'}</td></tr>`:`<tr><td>${i+1}</td><td>${x.network||'-'}</td><td>${x.from||'-'}</td><td>${x.to||'-'}</td><td>${x.time||'همه'}</td><td><span class="pill ${statusClass(x.status)}">${statusText(x.status)}</span></td><td>${Number(x.completed||0)}</td><td class="msg" title="${String(x.message||'').replace(/"/g,'&quot;')}">${x.message||'-'}</td></tr>`).join('')}
-function renderState(j){const items=j?.items?.length?j.items:imported();const total=items.length,index=Math.min(Number(j?.index||0),total),pct=total?Math.round(index/total*100):0;$('progress').style.width=pct+'%';$('countLabel').textContent=`${index}/${total}`;$('stateLabel').textContent=j?.state==='running'?'در حال اجرا':j?.state==='paused'?'متوقف موقت':j?.state==='finished'?'پایان یافته':j?.state==='cancelled'?'لغو شده':'آماده';const success=(j?.log||[]).filter(x=>['closed','already_closed'].includes(x.result)).length,failed=(j?.log||[]).filter(x=>x.result==='failed').length,running=items.filter(x=>x.status==='running').length;$('statTotal').textContent=String(total);$('statSuccess').textContent=String(success);$('statFail').textContent=String(failed);$('statRunning').textContent=String(running);$('resume').style.display=j?.state==='paused'?'inline-flex':'none';const cur=j?.items?.[j?.index];if(j)setStatus(activeMode==='point'?`${j.message||cur?.message||'در حال پردازش'} • Point ${cur?.shippingPointId||'-'} • ${success} تأییدشده`:`${j.message||cur?.message||'در حال پردازش'} • Network ${cur?.network||'-'} • ${success} بسته‌شده`);else setStatus('آماده');renderQueueTable(j)}
-function logNetwork(j,x,id,result,message){j.log.push({network:x.network,from:x.from,to:x.to,scope:x.time||'',sourceRow:x.sourceRow,id,result,time:new Date().toISOString(),message})}
-function logPoint(j,x,id,result,message){j.log.push({shippingPointId:x.shippingPointId,date:x.date||'',timeScope:x.timeScope||'',types:(x.types||[]).join('|'),sourceRow:x.sourceRow,id,result,time:new Date().toISOString(),message})}
-
-// Date range is inclusive. Convert Persian dates to the Gregorian query format used by Drop Shipping.
-const persianCalendar=new Intl.DateTimeFormat('en-US-u-ca-persian-nu-latn',{timeZone:'UTC',year:'numeric',month:'2-digit',day:'2-digit'});
-function persianDay(ms){const p=Object.fromEntries(persianCalendar.formatToParts(new Date(ms)).map(x=>[x.type,x.value]));return `${p.year}/${p.month}/${p.day}`;}
-function gregorianDay(j){const y=Number(j.slice(0,4));let ms=Date.UTC(y+621,2,1);for(let i=0;i<410;i++,ms+=86400000)if(persianDay(ms)===j)return ms;throw Error('Invalid Persian calendar date: '+j);}
-function networkRange(from,to){const start=gregorianDay(from),end=gregorianDay(to);if(start>end)throw Error('Invalid date range.');return {from,to,fromIso:new Date(start).toISOString().slice(0,10),toIso:new Date(end).toISOString().slice(0,10)};}
-function networkDateMatches(row,range){const d=networkRowDate(row);return !!d&&((d>=range.from&&d<=range.to)||(d>=range.fromIso.replace(/-/g,'/')&&d<=range.toIso.replace(/-/g,'/')));}
-function rangeNetworkUrl(x,range){return `https://drop-shipping.digikala.com/shipping-network-capacity/?crud_tab_id=&from_date=${range.fromIso}&per_page=1000&shipping_network_id=${encodeURIComponent(x.network)}&time_scope_id=0&to_date=${range.toIso}&page=1`;}
-async function openNetworkRange(session,url){return universal({id:'drop-close-capacity',workflow:[{type:'tab.open',session,url,active:true,timeoutMs:60000},{type:'dom.wait',session,selector:'table thead th',timeoutMs:45000,intervalMs:350,error:'Network capacity table not loaded.'}]});}
-async function networkTable(session){const c=await universal({id:'drop-close-capacity',workflow:[{type:'dom.wait',session,selector:'table thead th',timeoutMs:30000,intervalMs:300},{type:'dom',session,command:{op:'table',selector:'table'},storeAs:'table'}]});return c.table||{headers:[],rows:[]};}
-async function checkNetworkPage(session,x,range){const snap=await domValue(session,{op:'snapshot',maxText:10});const u=new URL(snap.url);if(u.origin!=='https://drop-shipping.digikala.com'||u.pathname!=='/shipping-network-capacity/'||u.searchParams.get('shipping_network_id')!==x.network||u.searchParams.get('from_date')!==range.fromIso||u.searchParams.get('to_date')!==range.toIso)throw Error('Unexpected network or date filter; stopped.');const table=await networkTable(session);if(!table.headers.some(h=>norm(h).toLowerCase()==='closed'))throw Error('CLOSED column not found; stopped.');if(table.rows.some(r=>genericRowId(r)&&!networkDateMatches(r,range)))throw Error('Date filter returned rows outside '+range.from+' - '+range.to+'; stopped for safety.');if(table.rows.filter(r=>genericRowId(r)).length>=1000||await domValue(session,{op:'exists',selector:'a[aria-label="Next page"][href],a[rel="next"][href]'}))throw Error('More than one capacity page for '+range.from+' - '+range.to+'; manual review required.');const unknown=table.rows.filter(r=>!genericRowId(r)&&r.some(v=>String(v||'').trim()));if(unknown.some(r=>!/(no (data|results|records|items|rows)|nothing found|یافت نشد|وجود ندارد|بدون داده)/i.test(r.join(' '))))throw Error('Unrecognized capacity row; stopped for safety.');return table;}
-async function processNetwork(){
- if(processing)return;processing=true;pauseRequested=false;cancelRequested=false;
- try{const j=await getState('network');if(!j||!['running','paused'].includes(j.state))return;j.state='running';await saveState(j,'network');
- while(j.index<j.items.length&&!pauseRequested&&!cancelRequested){const x=j.items[j.index];x.status='running';x.closedIds=x.closedIds||[];if(!x.pendingId){const last=(j.log||[]).filter(e=>e.network===x.network&&e.from===x.from&&e.to===x.to&&e.result==='failed').at(-1);if(last&&!x.closedIds.includes(last.id))x.pendingId=last.id;}
- try{const range=networkRange(x.from,x.to);
- x.message=`Network ${x.network} | ${range.from} - ${range.to}`;j.message=x.message;await saveState(j,'network');
- currentSession=`dropnet_${Date.now()}_${j.index}`;const url=rangeNetworkUrl(x,range);await openNetworkRange(currentSession,url);
- let table=await checkNetworkPage(currentSession,x,range);
- // Recover a pending action in the same full-range result, without repeating a click.
- if(x.pendingId){const i=table.rows.findIndex(r=>genericRowId(r)===x.pendingId);if(i<0||!await isNetworkClosed(currentSession,i+1,table.rows[i]))throw Error('Previous close not confirmed for '+x.pendingId+'; verify manually before starting a new queue.');if(!x.closedIds.includes(x.pendingId)){x.closedIds.push(x.pendingId);x.completed++;logNetwork(j,x,x.pendingId,'closed','CLOSED verified on resume | '+networkRowDate(table.rows[i]));}x.pendingId=null;x.pendingDate=null;await saveState(j,'network');}
- const ids=table.rows.filter(r=>genericRowId(r)&&networkDateMatches(r,range)&&(!x.time||networkRowScope(r)===x.time)).map(genericRowId);
- if(ids.some(id=>!id)||new Set(ids).size!==ids.length)throw Error('Missing or duplicate capacity row ID; stopped.');
- for(const id of ids){if(pauseRequested||cancelRequested)break;table=await checkNetworkPage(currentSession,x,range);const idx=table.rows.findIndex(r=>genericRowId(r)===id);if(idx<0)throw Error('Capacity row missing: '+id);const row=table.rows[idx];const rowDate=networkRowDate(row);if(!networkDateMatches(row,range)||(x.time&&networkRowScope(row)!==x.time))throw Error('Row filters changed; stopped.');
- if(await isNetworkClosed(currentSession,idx+1,row)){if(x.pendingId===id)x.pendingId=null;if(!x.closedIds.includes(id)){x.closedIds.push(id);logNetwork(j,x,id,'already_closed','CLOSED confirmed | '+rowDate);await saveState(j,'network');}continue;}
- if(x.closedIds.includes(id))throw Error('Previously closed row is no longer confirmed: '+id);
- // Persist the pending ID before any click. Resume never retries an unconfirmed close automatically.
- if(x.pendingId)throw Error('Previous close not confirmed for '+x.pendingId+'; verify manually before starting a new queue.');
- x.pendingId=id;x.pendingDate=rowDate;x.message=`${rowDate} | ${id}`;j.message=x.message;await saveState(j,'network');
- let res=await closeNetworkRow(currentSession,idx+1,id);
- if(!res.ok&&!cancelRequested){ // Read-only reload to verify persisted status; never click a second time.
- try{await universal({id:'drop-close-capacity',workflow:[{type:'tab.navigate',session:currentSession,url,active:true,timeoutMs:60000}]});const verified=await checkNetworkPage(currentSession,x,range);const vi=verified.rows.findIndex(r=>genericRowId(r)===id);if(vi>=0&&await isNetworkClosed(currentSession,vi+1,verified.rows[vi]))res={ok:true,message:'CLOSED confirmed after reload.'};}catch(_){}
- }
- if(!res.ok){logNetwork(j,x,id,'failed',res.message+' | '+rowDate);throw Error(res.message+' | '+rowDate);}
- x.pendingId=null;x.pendingDate=null;x.completed++;x.closedIds.push(id);logNetwork(j,x,id,'closed',res.message+' | '+rowDate);await saveState(j,'network');
- }
- if(!ids.length)logNetwork(j,x,'','no_matching_rows','No matching capacity rows | '+range.from+' - '+range.to);await saveState(j,'network');
- if(!pauseRequested&&!cancelRequested){if(x.pendingId)throw Error('Pending close remains unconfirmed: '+x.pendingId);x.status='done';x.message='Network completed.';j.index++;await saveState(j,'network');}
- }catch(e){x.status='paused';x.message=String(e.message||e);j.message=x.message;pauseRequested=true;await saveState(j,'network');}finally{await closeSession(currentSession);currentSession='';}
- }
- j.state=cancelRequested?'cancelled':pauseRequested?'paused':'finished';if(j.state==='finished')j.message='تمام Networkها پردازش شدند.';await saveState(j,'network');
- }finally{processing=false;}
-}
-
-async function processPoint(){if(processing)return;processing=true;pauseRequested=false;cancelRequested=false;try{let j=await getState('point');if(!j||!['running','paused'].includes(j.state))return;j.state='running';await saveState(j,'point');while(j.index<j.items.length){if(cancelRequested){j.state='cancelled';j.message='صف لغو شد.';await saveState(j,'point');break}if(pauseRequested){j.state='paused';j.message='صف متوقف موقت است.';await saveState(j,'point');break}const x=j.items[j.index];x.status='running';x.message='در حال باز کردن ظرفیت Shipping Point…';await saveState(j,'point');currentSession=`droppoint_${Date.now()}_${j.index}`;const url=`https://drop-shipping.digikala.com/shipping-point-capacity/?id=&shipping_point_id=${encodeURIComponent(x.shippingPointId)}&time_scope_id=0&from_date=&to_date=&type=&is_active=&is_mid_mile=&per_page=1000&crud_tab_id=`;try{const ctx=await openSession(currentSession,url);let table=ctx.table||{rows:[]};let matching=(table.rows||[]).map((row,idx)=>({row,idx})).filter(({row})=>pointMatches(row,x));for(const c of matching){const id=genericRowId(c.row);if(!id||x.closedIds.includes(id))continue;if(pointCapacity(c.row)===0){x.closedIds.push(id);x.completed++;logPoint(j,x,id,'already_closed','Capacity از قبل صفر بود؛ از کلیک مجدد صرف‌نظر شد.')}}await saveState(j,'point');while(true){if(cancelRequested||pauseRequested)break;table=await tableNow(currentSession);matching=(table.rows||[]).map((row,idx)=>({row,idx})).filter(({row})=>pointMatches(row,x));const c=matching.find(({row})=>{const id=genericRowId(row);return id&&!x.closedIds.includes(id)&&pointCapacity(row)!==0});if(!c)break;const id=genericRowId(c.row),before=pointCapacity(c.row);x.message=`در حال بستن ${id} (${norm(c.row?.[2]||'')})`;j.message=x.message;await saveState(j,'point');const res=await closePointRow(currentSession,c.idx+1,id,before);if(res.ok){x.completed++;x.closedIds.push(id);logPoint(j,x,id,'closed',res.message);j.message=`${id} بسته شد.`;await saveState(j,'point')}else if(res.skip){logPoint(j,x,id,'skipped',res.message);x.closedIds.push(id);await saveState(j,'point')}else{logPoint(j,x,id,'failed',res.message);x.status='paused';x.message=res.message;j.state='paused';j.message=res.message;await saveState(j,'point');pauseRequested=true;break}}await closeSession(currentSession);currentSession='';if(pauseRequested||cancelRequested)continue;x.status='done';j.index++;j.message=`Shipping Point ${x.shippingPointId} تکمیل شد.`;await saveState(j,'point')}catch(e){await closeSession(currentSession);currentSession='';x.status='paused';x.message=String(e.message||e);j.state='paused';j.message=x.message;await saveState(j,'point');pauseRequested=true}}if(j.index>=j.items.length&&!cancelRequested&&!pauseRequested){j.state='finished';j.message='تمام Shipping Pointها پردازش شدند.';await saveState(j,'point')}}finally{processing=false}}
-function processActive(){return activeMode==='point'?processPoint():processNetwork()}
-
-$('networkFile').onchange=async()=>{try{const f=$('networkFile').files[0];if(!f)return;$('networkFileName').textContent=f.name;const rows=f.name.toLowerCase().endsWith('.csv')?csvRows(await f.text()):await XlsxReader.read(await f.arrayBuffer());importedNetwork=parseNetwork(rows);renderState(null)}catch(e){importedNetwork=[];$('networkFileName').textContent='خطا: '+e.message;renderState(null)}};
-$('pointFile').onchange=async()=>{try{const f=$('pointFile').files[0];if(!f)return;$('pointFileName').textContent=f.name;const rows=f.name.toLowerCase().endsWith('.csv')?csvRows(await f.text()):await XlsxReader.read(await f.arrayBuffer());importedPoint=parsePoint(rows);renderState(null)}catch(e){importedPoint=[];$('pointFileName').textContent='خطا: '+e.message;renderState(null)}};
-$('manualAdd').onclick=()=>{try{importedNetwork.push(makeNetworkItem($('network').value,$('from').value,$('to').value,$('time').value,'manual-'+(importedNetwork.length+1)));$('manualStatus').textContent='به صف اضافه شد';renderState(null)}catch(e){$('manualStatus').textContent=e.message}};
-$('start').onclick=async()=>{try{if(processing||cleaning)return;const items=imported();if(!items.length)throw Error(activeMode==='point'?'ابتدا فایل Shipping Point را انتخاب کنید.':'ابتدا ورودی دستی یا Excel اضافه کنید.');const old=await getState();if(old&&['running','paused'].includes(old.state)&&!confirm('صف قبلی این بخش جایگزین شود؟'))return;if(!confirm(`عملیات Close برای ${items.length} مورد شروع شود؟`))return;const j={items:structuredClone(items),index:0,state:'running',log:[],started:new Date().toISOString(),message:'شروع صف'};await saveState(j);processActive()}catch(e){setStatus(e.message)}};
-$('pause').onclick=async()=>{pauseRequested=true;const j=await getState();if(j){j.state='paused';j.message='درخواست توقف ثبت شد؛ پس از مرحله جاری متوقف می‌شود.';await saveState(j)}};
-$('resume').onclick=async()=>{if(processing||cleaning)return;const j=await getState();if(!j||!['paused','running'].includes(j.state))return;j.state='running';j.message='در حال ادامه صف…';await saveState(j);pauseRequested=false;processActive()};
-$('cancel').onclick=async()=>{const j=await getState();if(!j||!confirm('صف لغو شود؟'))return;cancelRequested=true;j.state='cancelled';j.message='صف لغو شد.';await saveState(j);if(currentSession)await closeSession(currentSession);currentSession=''};
-// The two cleanup actions are independent; neither sends Close requests.
-function terminalItem(x){return ['done','finished','cancelled'].includes(x.status)}
-function pendingItems(j){return (j?.items||[]).filter((x,i)=>i>=Number(j?.index||0)&&!terminalItem(x))}
-function preservePendingNetworkIds(j){
-  for(const x of pendingItems(j)){
-    if(x.pendingId)continue;
-    const last=(j.log||[]).filter(e=>e.network===x.network&&e.from===x.from&&e.to===x.to&&e.result==='failed').at(-1);
-    if(last?.id&&!(x.closedIds||[]).includes(last.id))x.pendingId=last.id;
-  }
-}
-function replaceImported(mode,items){if(mode==='point')importedPoint=items;else importedNetwork=items}
-function resetQueueInput(mode){
-  const file=$(mode==='point'?'pointFile':'networkFile');file.value='';
-  $(mode==='point'?'pointFileName':'networkFileName').textContent='فایلی انتخاب نشده است';
-  if(mode==='network')$('manualStatus').textContent='';
-}
-let cleaning=false;
-async function cleanup(mode,kind){
-  if(processing||cleaning)return alert('ابتدا صف را متوقف کنید و تا پایان مرحله جاری صبر کنید.');
-  cleaning=true;
-  try{
-    const j=await getState(mode);
-    if(processing||j?.state==='running')return alert('ابتدا صف را متوقف کنید و تا پایان مرحله جاری صبر کنید.');
-    if(!confirm(kind==='queue'?'تمام موارد در انتظار این بخش پاک شوند؟ سوابق اجرا حفظ می‌شوند.':'سوابق اجرا و گزارش CSV این بخش پاک شوند؟ صف انتظار حفظ می‌شود.'))return;
-    if(j&&mode==='network')preservePendingNetworkIds(j);
-    if(kind==='queue'){
-      if(pendingItems(j).some(x=>x.pendingId))return alert('یک Close تأیید نشده وجود دارد. ابتدا وضعیت آن را بررسی و با ادامه صف تأیید کنید.');
-      if(j){
-        const retained=(j.items||[]).filter((x,i)=>i<Number(j.index||0)||terminalItem(x)||(x.closedIds||[]).length||Number(x.completed||0)>0);
-        j.items=retained.map(x=>terminalItem(x)?x:{...x,status:'cancelled',message:'باقی‌مانده صف پاک شد؛ نتیجه اجراهای قبلی حفظ شد.'});
-        j.index=j.items.length;j.state='finished';j.message='صف انتظار پاک شد؛ سوابق اجرا حفظ شدند.';
-        await saveState(j,mode);
+// The v2.8 reference chooses an EasySelect suggestion before Search. This uses
+// available declarative Host DOM commands; if commitment cannot be confirmed,
+// editing is allowed only when the result table exposes a matching point ID.
+async function tryCommitPoint(id,base){
+  const selector='input[placeholder="Shipping Point"]';
+  await navigate(base);
+  if(!await count(selector))return false;
+  await universal([step({op:'fill',selector,value:id},'typed')]);
+  await sleep(500);
+  for(const options of ['.es-list-item','.es-option','.autocomplete-suggestion','[role="option"]','.uk-dropdown li']){
+    const n=Math.min(100,await count(options));
+    for(let i=0;i<n;i++){
+      const label=norm(await text(options,i));
+      if(!new RegExp('(^|[^0-9])'+id+'([^0-9]|$)').test(label)||label.length>160)continue;
+      await universal([step({op:'click',selector:options,index:i},'chosen')]);
+      await sleep(350);
+      const value=norm(await dom({op:'value',selector},{soft:true}));
+      if(new RegExp('^\\[\\s*'+id+'\\s*\\]\\s*\\S').test(value)){
+        const search='button[type="submit"]';
+        if(await count(search)===1){await universal([step({op:'click',selector:search},'searched')]);await sleep(400);}
+        return true;
       }
-      replaceImported(mode,[]);resetQueueInput(mode);
-      if(mode===activeMode)renderState(j);
-    }else{
-      if(!j){if(mode===activeMode)setStatus('سابقه‌ای برای پاک کردن وجود ندارد.');return;}
-      const remaining=pendingItems(j);
-      const draft=(mode==='point'?importedPoint:importedNetwork).filter(x=>!terminalItem(x));
-      replaceImported(mode,draft);
-      j.items=remaining;j.index=0;j.log=[];j.state=remaining.length?'paused':'finished';
-      j.message='سوابق اجرا پاک شدند؛ صف انتظار حفظ شد.';
-      // Keep closedIds and pendingId in unfinished tasks for safe resumption.
-      await saveState(j,mode);
-      if(mode===activeMode)renderState(j);
+      return false;
     }
-  }catch(e){setStatus(String(e.message||e))}finally{cleaning=false}
+  }
+  return false;
 }
-$('clear').onclick=()=>cleanup(activeMode,'queue');
-$('clearHistory').onclick=()=>cleanup(activeMode,'history');
-
-async function switchMode(mode){if(processing){alert('در زمان اجرای عملیات نمی‌توان نوع عملیات را تغییر داد.');return}activeMode=mode;document.querySelectorAll('.mode-tab').forEach(x=>x.classList.toggle('active',x.dataset.mode===mode));$('networkMode').classList.toggle('active',mode==='network');$('pointMode').classList.toggle('active',mode==='point');$('networkTemplate').style.display=mode==='network'?'inline-flex':'none';$('pointTemplate').style.display=mode==='point'?'inline-flex':'none';$('activeModeLabel').textContent=mode==='point'?'Shipping Point':'Shipping Network';$('queueHint').textContent=mode==='point'?'فیلترها بر اساس Point ID، Type، Date و Time Scope اعمال می‌شوند.':'آخرین وضعیت صف به‌صورت خودکار ذخیره می‌شود.';const j=await getState(mode);renderState(j)}
-document.querySelectorAll('.mode-tab').forEach(btn=>btn.addEventListener('click',()=>switchMode(btn.dataset.mode)));
-document.querySelectorAll('.tab[data-tab]').forEach(btn=>btn.addEventListener('click',()=>{document.querySelectorAll('.tab[data-tab]').forEach(x=>x.classList.toggle('active',x===btn));$('manualPane').classList.toggle('active',btn.dataset.tab==='manual');$('excelPane').classList.toggle('active',btn.dataset.tab==='excel')}));
-function applyTheme(theme){document.documentElement.dataset.theme=theme==='dark'?'dark':'light'}
-window.addEventListener('message',e=>{if(e.data?.type==='DIGIEXPRESS_THEME')applyTheme(e.data.theme)});try{parent.postMessage({type:'DIGIEXPRESS_THEME_REQUEST'},'*')}catch(_){}
-(async()=>{const n=await getState('network');if(n?.state==='running'){n.state='paused';n.message='Previous run interrupted; verify last action before resuming.';await saveState(n,'network');}if(n?.items?.length)importedNetwork=pendingItems(n).map(x=>({...x}));const p=await getState('point');if(p?.state==='running'){p.state='paused';p.message='Previous run interrupted; verify last action before resuming.';await saveState(p,'point');}if(p?.items?.length)importedPoint=pendingItems(p).map(x=>({...x}));await switchMode('network')})().catch(e=>setStatus(e.message));
-
-$('report').onclick=async()=>{try{const j=await getState();if(!j)throw Error('No report available');const point=activeMode==='point';const keys=point?['shippingPointId','date','timeScope','types','sourceRow','id','result','time','message']:['network','from','to','scope','sourceRow','id','result','time','message'];const rows=[keys,...(j.log||[]).map(e=>keys.map(k=>e[k]??''))];const csv=rows.map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');const u=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=u;a.download=`close-cap-${activeMode}-report.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(u),3000);}catch(e){setStatus(e.message)}};
+async function pointRecords(item,base){const committed=await tryCommitPoint(item.id,base);const u=new URL(base);u.searchParams.set('shipping_point_id',item.id);u.searchParams.set('per_page','1000');await navigate(u.href);await waitSelector('table tbody tr',18000);const t=await readTable();const pointColumn=col(t.headers,'shipping point id');if(pointColumn>=0&&t.rows.some(r=>norm(r[pointColumn])!==item.id))throw Error('نتایج متعلق به پوینت دیگری است');if(pointColumn<0&&!committed){const visible=await dom({op:'value',selector:'input[placeholder="Shipping Point"]'},{soft:true});if(!new RegExp('^\\[\\s*'+item.id+'\\s*\\]\\s*\\S').test(norm(visible)))throw Error('شناسه پوینت از جدول قابل تأیید نیست و انتخاب پیشنهاد آبی نیز تثبیت نشده است؛ عملیات بدون تغییر متوقف شد');}let records=[];let a='table tbody tr';for(let i=0;i<t.rows.length;i++){const r=t.rows[i],id=getID(r);if(!id)continue;const detailsSel=`${a}:nth-child(${i+1}) td:last-child a`;let href=await attr(detailsSel,'href');records.push({id,href,index:i,row:r,listingUrl:u.href});}return records;}
+async function editPoint(item,r,dry){await checkpoint();await navigate(r.listingUrl);await waitSelector('table tbody tr');const actual=await readTable();const ri=actual.rows.findIndex(x=>getID(x)===r.id);if(ri<0)throw Error('شناسه رکورد پوینت در جدول دیگر وجود ندارد');const base=`table tbody tr:nth-child(${ri+1}) td:last-child`;let href=await attr(base+' a','href');if(href&&href!=='#'&&!href.startsWith('javascript:')){const dest=new URL(href,r.listingUrl);if(dest.origin!==new URL(r.listingUrl).origin)throw Error('آدرس Details پوینت ناامن است');await navigate(dest.href);}else{const sel=base+' a, '+base+' button';if(await count(sel)!==1)throw Error('آیکون Details پوینت یکتا نیست');await universal([step({op:'click',selector:sel},'opened')]);await sleep(500);}let old=await fieldValue();if(dry){record('Preview',item,r.id,'رکورد شناسایی شد؛ مقدار فعلی '+old);return;}const wanted=requireSafeCapacity(item);if(old===wanted){record('Done',item,r.id,'ظرفیت از قبل مطابق اکسل است');return;}await fillCapacity(wanted);const detail=(await snapshot()).url;if(!detail)throw Error('آدرس Details در دسترس نیست');await saveOnce(r.id,wanted,detail);record('Done',item,r.id,'ظرفیت '+old+' ← '+wanted+' تأیید شد');}
+async function executeItem(item,dry){const mode=state.mode,base=url(mode);if(mode==='point'){const list=await pointRecords(item,base);if(!list.length)throw Error('رکوردی برای پوینت یافت نشد');for(const r of list){await editPoint(item,r,dry);}}else{const records=await allNetworkRecords(item,mode,base);if(!records.length){record('Preview',item,'','ردیفی مطابق شناسه، تاریخ و Time Slot یافت نشد');return;}for(const r of records){await checkpoint();await navigate(r.listingUrl);const again=await networkPage(item,mode,r.listingUrl);if(!again.records.some(x=>x.id===r.id))throw Error('فیلتر ردیف قبل از ویرایش تغییر کرد');if(mode==='freeze')await freezeNetworkRecord(item,r,dry);else await editNetworkRecord(item,r,mode,dry);}}}
+async function start(){if(state.busy)return;const items=currentItems();if(!items.length){setStatus('فایل معتبر وارد کنید');return;}state.busy=true;state.abort=false;state.paused=false;state.current=0;state.seenSave=new Set();const mode=state.mode,dry=$('dry').checked;state.log=[];items.forEach(x=>{x.status='Pending';x.message='';});render();setStatus(dry?'شروع بررسی آزمایشی…':'شروع تغییر واقعی ظرفیت…');try{await open(url(mode));for(let i=0;i<items.length;i++){await checkpoint();state.current=i+1;const item=items[i];item.status='In Progress';item.message='در حال پردازش…';render();try{await executeItem(item,dry);if(item.status==='In Progress')record(dry?'Preview':'Done',item,'',dry?'بررسی آزمایشی تکمیل شد':'تغییر ظرفیت تکمیل شد');}catch(e){record('Error',item,'',e.message);setStatus('عملیات متوقف شد: '+e.message);state.paused=true;throw e;}}setStatus('تمام موارد پردازش شدند.');}catch(e){if(e.message!=='OP_ABORT')setStatus('عملیات متوقف شد: '+e.message);else setStatus('عملیات توسط کاربر پایان یافت.');}finally{await close();state.busy=false;state.paused=false;render();}}
+$('start').onclick=start;
+async function loadPreferences(){for(const mode of Object.keys(MODES)){try{const result=await bridge('storage.local.get',{keys:['drop577_'+mode+'Url']});const saved=result?.['drop577_'+mode+'Url'];if(saved)$(mode+'Url').value=saved;}catch(_){}}}
+loadPreferences();render();
