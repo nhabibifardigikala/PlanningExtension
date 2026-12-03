@@ -4,6 +4,8 @@ const DATASETS={
 };
 const PICKUP_STATUS_SOURCE={spreadsheetId:'1Lmi-6SgJdC2O91KDeqrobPHq_jIKvdDSlZ3_NLgFVJg',sheetName:'Pickup Capacity'};
 let currentService='delivery';
+const myMapsSelected=new Set();
+let myMapsSeq=0;
 let rows=[],shown=[],pointHits=[],searchedPoint=null,sortKey='name',sortDir=1;
 const $=s=>document.querySelector(s), esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const map=L.map('map',{zoomControl:true}).setView([32,51],6), polygons=L.featureGroup().addTo(map), points=L.layerGroup().addTo(map);
@@ -97,7 +99,100 @@ function ringToWkt(ring){const pts=(ring||[]).filter(p=>Array.isArray(p)&&p.leng
 function polygonWkt(r){const parts=(r.coordinates||[]).map(ringToWkt).filter(Boolean);if(!parts.length)return'';if(parts.length===1)return `POLYGON ((${parts[0]}))`;return `MULTIPOLYGON (${parts.map(p=>`((${p}))`).join(', ')})`}
 function safeCsvName(v){return String(v||'polygon').replace(/[\/:*?"<>|]+/g,' ').replace(/\s+/g,' ').trim().slice(0,120)||'polygon'}
 function exportPolygonCsv(r){const wkt=polygonWkt(r);if(!wkt){$('#datasetStatus').textContent=`${r.name||'Polygon'}: no valid coordinates to export.`;$('#datasetStatus').className='status error';return}const csv=['WKT,name,description',[csvEscape(wkt),csvEscape(r.name||''),''].join(',')].join('\r\n')+'\r\n';const blob=new Blob([csv],{type:'text/csv;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`${safeCsvName(r.name)}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500);$('#datasetStatus').textContent=`Exported ${r.name||'polygon'} as CSV.`;$('#datasetStatus').className='status ok'}
-function render(){const q=$('#search').value.trim().toLocaleLowerCase();let a=(pointHits.length?pointHits:shown).filter(r=>!q||[r.name,r.dcId,r.stateId,r.iata,r.district,r.timeScope,cleanSubmit(r.submitType),natureLabel(r.natureId)].join(' ').toLocaleLowerCase().includes(q));a=[...a].sort((x,y)=>String(x[sortKey]??'').localeCompare(String(y[sortKey]??''),undefined,{numeric:true})*sortDir);$('#count').textContent=`${a.length} polygon${a.length===1?'':'s'}`;$('#results').innerHTML=a.length?`<table><thead><tr><th data-key="name">Name</th><th data-key="dcId">ID</th><th data-key="iata">IATA</th><th class="export-head" title="Export CSV">⇩</th></tr></thead><tbody>${a.map((r,i)=>`<tr data-id="${esc(r.dcId||r.stateId)}" data-name="${esc(r.name)}"><td>${esc(r.name)}</td><td>${esc(r.dcId||r.stateId||'-')}</td><td>${esc(r.iata||'-')}</td><td class="export-cell"><button type="button" class="polygon-export" data-export-index="${i}" title="Export ${esc(r.name)} as CSV" aria-label="Export ${esc(r.name)} as CSV"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg></button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">No polygons found.</div>';document.querySelectorAll('th[data-key]').forEach(h=>h.onclick=()=>{sortKey=h.dataset.key;sortDir*=-1;render()});document.querySelectorAll('tbody tr').forEach(tr=>tr.onclick=()=>focusPolygon(tr.dataset.id,tr.dataset.name));document.querySelectorAll('.polygon-export').forEach(btn=>btn.onclick=e=>{e.preventDefault();e.stopPropagation();const r=a[Number(btn.dataset.exportIndex)];if(r)exportPolygonCsv(r)})}
+// My Maps has no supported automatic layer-creation endpoint. Export a combined KML
+// and one KML per selected polygon, so each can be imported into its own named layer.
+function kmlXml(v){return String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[ch]));}
+function kmlRing(part){
+  const pts=(part||[]).filter(p=>Array.isArray(p)&&p.length>=2&&Number.isFinite(Number(p[0]))&&Number.isFinite(Number(p[1]))&&Math.abs(Number(p[0]))<=90&&Math.abs(Number(p[1]))<=180)
+    .map(p=>[Number(p[0]),Number(p[1])]);
+  if(pts.length<3)return '';
+  const a=pts[0],b=pts[pts.length-1];if(a[0]!==b[0]||a[1]!==b[1])pts.push(a);
+  return pts.map(([lat,lon])=>`${fmtCoord(lon)},${fmtCoord(lat)},0`).join(' ');
+}
+function polygonKmlPlacemark(r){
+  const pieces=(r.coordinates||[]).map(kmlRing).filter(Boolean);
+  if(!pieces.length)return '';
+  const geometries=pieces.map(x=>`<Polygon><outerBoundaryIs><LinearRing><coordinates>${x}</coordinates></LinearRing></outerBoundaryIs></Polygon>`).join('');
+  return `<Placemark><name>${kmlXml(r.name||'Polygon')}</name><description>${kmlXml('ID: '+(r.dcId||r.stateId||''))}</description>${pieces.length>1?`<MultiGeometry>${geometries}</MultiGeometry>`:geometries}</Placemark>`;
+}
+function kmlDocument(name,body){return `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${kmlXml(name)}</name>${body}</Document></kml>`;}
+// Standalone uncompressed ZIP writer; avoids remote JS dependencies / extension CSP.
+const MYMAPS_CRC_TABLE=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?(0xedb88320^(c>>>1)):(c>>>1);t[n]=c>>>0;}return t})();
+function myMapsCrc(bytes){let v=0xffffffff;for(const b of bytes)v=MYMAPS_CRC_TABLE[(v^b)&255]^(v>>>8);return(v^0xffffffff)>>>0;}
+function createMyMapsZip(entries){
+  const enc=new TextEncoder(),chunks=[],central=[];let offset=0;
+  const u16=(dv,o,n)=>dv.setUint16(o,n,true),u32=(dv,o,n)=>dv.setUint32(o,n>>>0,true);
+  entries.forEach(([name,text])=>{
+    const fname=enc.encode(name),payload=enc.encode(text),crc=myMapsCrc(payload);
+    const local=new Uint8Array(30+fname.length),d=new DataView(local.buffer);
+    u32(d,0,0x04034b50);u16(d,4,20);u16(d,6,0x0800);u16(d,8,0);u32(d,14,crc);u32(d,18,payload.length);u32(d,22,payload.length);u16(d,26,fname.length);local.set(fname,30);
+    chunks.push(local,payload);
+    const c=new Uint8Array(46+fname.length),v=new DataView(c.buffer);
+    u32(v,0,0x02014b50);u16(v,4,20);u16(v,6,20);u16(v,8,0x0800);u16(v,10,0);u32(v,16,crc);u32(v,20,payload.length);u32(v,24,payload.length);u16(v,28,fname.length);u32(v,42,offset);c.set(fname,46);central.push(c);
+    offset+=local.length+payload.length;
+  });
+  if(offset>0xffffffff)throw Error('Export exceeds ZIP limit');
+  const centralSize=central.reduce((n,c)=>n+c.length,0),end=new Uint8Array(22),v=new DataView(end.buffer);
+  u32(v,0,0x06054b50);u16(v,8,entries.length);u16(v,10,entries.length);u32(v,12,centralSize);u32(v,16,offset);
+  return new Blob([...chunks,...central,end],{type:'application/zip'});
+}
+function triggerMyMapsDownload(blob,filename){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
+function exportSelectionToMyMaps(){
+  const status=$('#mymapsStatus');const chosen=rows.filter(r=>myMapsSelected.has(polygonSelectionId(r)));
+  if(!chosen.length){status.textContent='Select polygons first.';status.className='status error';return;}
+  if(chosen.length>10){status.textContent=`${chosen.length} selected. Google My Maps supports at most 10 layers per map; reduce selection to 10.`;status.className='status error';return;}
+  const entries=[],folders=[],names=new Set(),invalid=[];
+  for(const r of chosen){
+    const p=polygonKmlPlacemark(r);if(!p){invalid.push(r.name||'unnamed');continue;}
+    const nm=String(r.name||'Polygon').trim()||'Polygon';
+    let file=safeCsvName(nm).replace(/\\/g,'_');let counter=2;
+    while(names.has(file.toLowerCase()))file=safeCsvName(nm).slice(0,100)+'-'+counter++;
+    names.add(file.toLowerCase());
+    entries.push([`layers/${file}.kml`,kmlDocument(nm,p)]);
+    folders.push(`<Folder><name>${kmlXml(nm)}</name>${p}</Folder>`);
+  }
+  if(invalid.length){status.textContent=`Missing valid coordinates: ${invalid.join(' · ')}`;status.className='status error';return;}
+  entries.unshift(['all-selected.kml',kmlDocument('DigiExpress selected polygons',folders.join(''))]);
+  entries.push(['IMPORT-IN-MY-MAPS.txt',`DigiExpress Coverage Polygons — ${chosen.length} selected\r\n\r\nGoogle My Maps does not automatically turn KML folders into separate map layers.\r\n1. Open https://www.google.com/maps/d/ and create one map.\r\n2. For each file in layers/, click Add layer, rename the layer to its polygon name, then Import the corresponding KML file.\r\n3. Optional: import all-selected.kml into ONE layer to view all polygons immediately.\r\nGoogle My Maps allows up to 10 layers on a map.\r\n`]);
+  try{
+    triggerMyMapsDownload(createMyMapsZip(entries),`DigiExpress-My-Maps-${currentService}-${chosen.length}-polygons.zip`);
+    status.textContent=`Downloaded ${chosen.length} named KML layers in one ZIP. Open My Maps and import each KML into a layer with the same name. Google My Maps does not support automatic multi-layer upload.`;
+    status.className='status ok';
+    window.open('https://www.google.com/maps/d/','_blank','noopener,noreferrer');
+  }catch(err){status.textContent='My Maps export failed: '+String(err.message||err);status.className='status error';}
+}
+function polygonSelectionId(r){return r._myMapsId||''}
+function updateMyMapsControls(){
+  const n=myMapsSelected.size;
+  const button=$('#mymapsExport');if(button){button.disabled=n===0;button.textContent=`My Maps · Selected (${n})`;}
+  const badge=$('#selectedCount');if(badge)badge.textContent=`${n} selected`;
+}
+function visiblePolygonRows(){
+  const q=$('#search').value.trim().toLocaleLowerCase();
+  const source=pointHits.length?pointHits:shown;
+  return [...source.filter(r=>!q||[r.name,r.dcId,r.stateId,r.iata,r.district,r.timeScope,cleanSubmit(r.submitType),natureLabel(r.natureId)].join(' ').toLocaleLowerCase().includes(q))]
+    .sort((x,y)=>String(x[sortKey]??'').localeCompare(String(y[sortKey]??''),undefined,{numeric:true})*sortDir);
+}
+function render(){
+  const a=visiblePolygonRows();
+  $('#count').textContent=`${a.length} polygon${a.length===1?'':'s'}`;
+  $('#results').innerHTML=a.length?`<table><thead><tr><th class="polygon-check-head" title="Select all visible polygons"><input type="checkbox" id="selectVisiblePolygons" aria-label="Select visible polygons"></th><th data-key="name">Name</th><th data-key="dcId">ID</th><th data-key="iata">IATA</th><th class="export-head" title="Export CSV">⇩</th></tr></thead><tbody>${a.map((r,i)=>`<tr class="${myMapsSelected.has(polygonSelectionId(r))?'polygon-selected':''}" data-id="${esc(r.dcId||r.stateId)}" data-name="${esc(r.name)}"><td class="polygon-check-cell"><input type="checkbox" class="polygon-select" data-select-index="${i}" ${myMapsSelected.has(polygonSelectionId(r))?'checked':''} aria-label="Select ${esc(r.name)}"></td><td>${esc(r.name)}</td><td>${esc(r.dcId||r.stateId||'-')}</td><td>${esc(r.iata||'-')}</td><td class="export-cell"><button type="button" class="polygon-export" data-export-index="${i}" title="Export ${esc(r.name)} as CSV" aria-label="Export ${esc(r.name)} as CSV"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0 4-4m-4 4-4-4M5 17v3h14v-3"/></svg></button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">No polygons found.</div>';
+  document.querySelectorAll('th[data-key]').forEach(h=>h.onclick=()=>{sortKey=h.dataset.key;sortDir*=-1;render()});
+  document.querySelectorAll('tbody tr').forEach(tr=>tr.onclick=e=>{if(e.target.closest('button,input'))return;focusPolygon(tr.dataset.id,tr.dataset.name)});
+  document.querySelectorAll('.polygon-export').forEach(btn=>btn.onclick=e=>{e.preventDefault();e.stopPropagation();const r=a[Number(btn.dataset.exportIndex)];if(r)exportPolygonCsv(r)});
+  document.querySelectorAll('.polygon-select').forEach(input=>input.addEventListener('change',e=>{
+    const r=a[Number(e.target.dataset.selectIndex)];if(!r)return;
+    const key=polygonSelectionId(r);if(e.target.checked)myMapsSelected.add(key);else myMapsSelected.delete(key);
+    render();
+  }));
+  const head=$('#selectVisiblePolygons');if(head){
+    const keys=a.map(polygonSelectionId).filter(Boolean);
+    head.checked=keys.length>0&&keys.every(k=>myMapsSelected.has(k));
+    head.indeterminate=keys.some(k=>myMapsSelected.has(k))&&!head.checked;
+    head.addEventListener('change',e=>{keys.forEach(k=>e.target.checked?myMapsSelected.add(k):myMapsSelected.delete(k));render()});
+  }
+  updateMyMapsControls();
+}
 function applyFilters(){shown=rows.filter(pass);pointHits=[];draw(shown,false);render()}
 function focusPolygon(id,name){const r=rows.find(x=>String(x.dcId||x.stateId)===String(id)&&String(x.name)===String(name))||rows.find(x=>String(x.dcId||x.stateId)===String(id));if(!r)return;polygons.clearLayers();(r.coordinates||[]).forEach(part=>L.polygon(part,{color:'#e11d48',weight:4,fillOpacity:.34}).addTo(polygons));const b=polygons.getBounds();if(b.isValid())map.fitBounds(b,{padding:[20,20]})}
 function parseLatLonInput(value){const text=String(value||'').trim();const labeled=text.match(/lat(?:itude)?\s*=\s*([-+]?\d+(?:\.\d+)?)\s*[,;،]?\s*(?:long|lon|lng|longitude)\s*=\s*([-+]?\d+(?:\.\d+)?)/i);const p=labeled?[Number(labeled[1]),Number(labeled[2])]:text.split(/(?:\s*,\s*|\s+)/).filter(Boolean).map(Number);if(p.length!==2||p.some(x=>!Number.isFinite(x))||p[0]<-90||p[0]>90||p[1]<-180||p[1]>180)throw new Error('Use format: latitude, longitude; latitude longitude; or Lat=34.48162, Long=47.65790');return p}
@@ -106,12 +201,13 @@ function reset(){document.querySelectorAll('.f-type').forEach(x=>x.checked=x.val
 function normalizePickupIds(list){if(currentService!=='pickup')return list;return list.map(r=>{if((r.dcId===''||r.dcId==null)&&r.stateId!=='')r.dcId=r.stateId;return r;});}
 async function loadDataset(service,{fit=true}={}){
   currentService=service;
+  myMapsSelected.clear();updateMyMapsControls();
   const cfg=DATASETS[service]||DATASETS.delivery;
   $('#datasetStatus').textContent=`Loading ${cfg.label} polygons…`;
   $('#datasetStatus').className='status';
   try{
     const dataset=await DXPolygonLoader.load(cfg.url);
-    rows=normalizePickupIds(dataset.rows||[]);
+    rows=normalizePickupIds(dataset.rows||[]).map((r,i)=>({...r,_myMapsId:`${service}-${++myMapsSeq}-${i}`}));
     const inactiveStatus=await markInactivePickupPolygons(rows);
     shown=[...rows];pointHits=[];searchedPoint=null;points.clearLayers();
     const district=[...new Set(rows.map(r=>String(r.district||'').split('(')[0].trim()).filter(Boolean))].sort();
@@ -132,4 +228,4 @@ async function init(){
   document.querySelectorAll('input[name=polygonService]').forEach(r=>r.addEventListener('change',()=>{if(r.checked)loadDataset(r.value,{fit:true})}));
   await loadDataset(currentService,{fit:true});
 }
-$('#check').onclick=checkPoint;$('#latlon').addEventListener('keydown',e=>{if(e.key==='Enter')checkPoint()});$('#search').addEventListener('input',render);$('#reset').onclick=reset;armMapVisibilityRefresh();init();
+$('#check').onclick=checkPoint;$('#latlon').addEventListener('keydown',e=>{if(e.key==='Enter')checkPoint()});$('#search').addEventListener('input',render);$('#reset').onclick=reset;$('#mymapsExport').onclick=exportSelectionToMyMaps;$('#clearPolygonSelection').onclick=()=>{myMapsSelected.clear();render()};armMapVisibilityRefresh();init();
