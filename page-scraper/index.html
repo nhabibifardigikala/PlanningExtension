@@ -103,7 +103,7 @@
   async function renderHistory(){const runs=(await getRuns()).slice(0,5);const root=$('history');root.replaceChildren();if(!runs.length){const e=document.createElement('div');e.className='history-empty';e.textContent='No history yet.';root.append(e);return}for(const run of runs){const card=document.createElement('article');card.className='history-item';const head=document.createElement('div');head.className='history-title';const name=document.createElement('strong');name.textContent=run.filename;const time=document.createElement('time');time.textContent=new Date(run.createdAt).toLocaleString();head.append(name,time);const url=document.createElement('div');url.className='history-url';url.title=run.url;url.textContent=run.url;const meta=document.createElement('div');meta.className='history-meta';meta.textContent=`${run.pages} page(s)  |  ${run.totalRows} row(s)  |  ${run.headers.length} column(s)`;const actions=document.createElement('div');actions.className='history-actions';const dl=document.createElement('button');dl.className='button';dl.type='button';dl.textContent='Download Excel';dl.onclick=async()=>{dl.disabled=true;try{await exportRun(run,false)}catch(e){setStatus(e.message,'error')}finally{dl.disabled=false}};const rm=document.createElement('button');rm.className='button';rm.type='button';rm.textContent='Remove';rm.onclick=async()=>{await deleteRun(run.id);await renderHistory()};actions.append(dl,rm);card.append(head,url,meta,actions);root.append(card)}}
   async function ensurePermission(url){const u=new URL(url);const origin=`${u.origin}/*`;const has=await callPlatform('permissions.contains',{origins:[origin]});if(has?.value===true||has===true)return;const granted=await callPlatform('permissions.request',{origins:[origin]});const ok=granted?.value===true||granted===true;if(!ok)throw new Error('Chrome permission was not granted for this domain.');}
   function versionAtLeast(actual,minimum){const a=String(actual||'0').split('.').map(Number),b=String(minimum||'0').split('.').map(Number);for(let i=0;i<Math.max(a.length,b.length);i++){const x=a[i]||0,y=b[i]||0;if(x>y)return true;if(x<y)return false}return true;}
-  async function checkHost(){try{const info=await callPlatform('platform.info',{});const version=info?.hostVersion||'0';$('hostBadge').textContent='Host '+version;if(!versionAtLeast(version,'13.0.24')){$('run').disabled=true;setStatus('Page Scraper requires DigiExpress Host 13.0.24 or newer.','error')}}catch(e){$('hostBadge').textContent='Host unavailable';$('hostBadge').title=e.message;$('run').disabled=true;setStatus('DigiExpress Host is unavailable.','error')}}
+  async function checkHost(){try{const info=await callPlatform('platform.info',{});const version=info?.hostVersion||'0';$('hostBadge').textContent='Host '+version;if(!versionAtLeast(version,'13.0.27')){$('run').disabled=true;setStatus('Page Scraper with SVG flags requires DigiExpress Host 13.0.27 or newer.','error')}}catch(e){$('hostBadge').textContent='Host unavailable';$('hostBadge').title=e.message;$('run').disabled=true;setStatus('DigiExpress Host is unavailable.','error')}}
 
   const autoNextSelectors=[
     'a[aria-label="Next page"]:not([aria-disabled="true"])',
@@ -149,14 +149,8 @@
       workflow:[
         {type:'tab.open',session:'main',url:'{{input.url}}',active:true,waitComplete:true,timeoutMs:options.timeoutMs},
         {type:'retry',attempts:6,delayMs:450,steps:[
-          {type:'dom',session:'main',command:{op:'table',selector:tableSelector},storeAs:'vars.pageTable'}
+          {type:'dom',session:'main',command:{op:'table',selector:tableSelector,svgBooleans:true},storeAs:'vars.pageTable'}
         ]},
-        // Never send a table's HTML/SVG markup through Host; it can exceed 64 MiB.
-        // Count SVG-bearing columns using tiny numeric DOM responses, then probe only
-        // individual SVG elements in a separate, bounded workflow when required.
-        {type:'dom',session:'main',command:{op:'count',selector:tableSelector+' tbody svg'},storeAs:'vars.svgCount'},
-        ...Array.from({length:64},(_,col)=>({type:'dom',session:'main',command:{op:'count',selector:tableSelector+' tbody td:nth-child('+(col+1)+') svg'},storeAs:'result.svgCol'+col,when:truthy('vars.svgCount')})),
-        {type:'set',path:'result.svgCount',value:'{{vars.svgCount}}'},
         {type:'dom',session:'main',command:{op:'snapshot',maxText:1},storeAs:'vars.snapshot'},
         ...nextSteps,
         {type:'set',path:'result.pages',value:[{headers:'{{vars.pageTable.headers}}',rows:'{{vars.pageTable.rows}}'}]},
@@ -169,57 +163,6 @@
         ]}
       ]
     };
-  }
-  // Host 13.0.24 returns textual table cells. Ask for the *SVG element only*
-  // for empty cells in SVG-bearing columns, never the table/row HTML.
-  function svgBooleanFromMarkup(markup){
-    if(!markup||typeof markup!=='string')return null;
-    const doc=new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">'+markup+'</svg>','image/svg+xml');
-    const svg=doc.documentElement;
-    const polylines=svg.querySelectorAll('polyline');
-    if(polylines.length>=2)return '0';
-    if(polylines.length===1)return '1';
-    const lines=svg.querySelectorAll('line');
-    if(lines.length>=2)return '0';
-    const paths=[...svg.querySelectorAll('path')];
-    if(paths.length>=2)return '0';
-    if(paths.length===1){
-      const d=String(paths[0].getAttribute('d')||'');
-      if(/\b(?:M|m)[^A-Za-z]*[lL][^A-Za-z]*(?:[mM][^A-Za-z]*[lL][^A-Za-z]*)/.test(d))return '0';
-    }
-    return null;
-  }
-  function buildSvgProbeWorkflow(url,options,cells){
-    const tableSelector=options.tableSelector||'table';
-    return {id:'page-scraper-icons',lifecycle:{closeTabsOnFinish:true},workflow:[
-      {type:'tab.open',session:'main',url,active:false,waitComplete:true,timeoutMs:options.timeoutMs},
-      ...cells.map(({ri,ci},i)=>({type:'dom',session:'main',command:{op:'html',selector:tableSelector+' tbody tr:nth-child('+(ri+1)+') > td:nth-child('+(ci+1)+') svg'},storeAs:'result.icon'+i}))
-    ]};
-  }
-  async function applySvgBooleanCells(rows,pageResult,url,options){
-    const total=Number(pageResult.svgCount)||0;
-    if(!total)return rows;
-    if(rows.some(r=>r.length>64))throw new Error('SVG conversion requires at most 64 columns in this Host-compatible version. No file was exported.');
-    const iconCols=[];
-    for(let ci=0;ci<64;ci++)if(Number(pageResult['svgCol'+ci])>0)iconCols.push(ci);
-    if(!iconCols.length)throw new Error('SVG icons detected but their columns could not be identified. No file was exported.');
-    const candidates=[];
-    rows.forEach((row,ri)=>iconCols.forEach(ci=>{
-      const text=String(row[ci]??'').trim();
-      if(!text||/^<svg[\s>]/i.test(text))candidates.push({ri,ci});
-    }));
-    if(!candidates.length)return rows;
-    // Small RPCs: each response contains only SVG *child markup* for at most 180 cells.
-    const BATCH=180;
-    for(let start=0;start<candidates.length;start+=BATCH){
-      const batch=candidates.slice(start,start+BATCH);
-      setStatus('Reading SVG flags '+(start+1)+'–'+(start+batch.length)+' of '+candidates.length+' without transferring table HTML…');
-      const r=await sendMessage({type:'RUN_UNIVERSAL_WORKFLOW',op:'page-scraper',definition:buildSvgProbeWorkflow(url,options,batch),inputs:{},runId:'page-scraper-icons-'+Date.now()+'-'+start});
-      if(r?.ok===false)throw new Error('SVG flags could not be read: '+(r.error||'unknown error')+'. No file was exported.');
-      const values=r?.result||r?.context?.result||{};
-      batch.forEach(({ri,ci},i)=>{const flag=svgBooleanFromMarkup(values['icon'+i]);if(flag!==null)rows[ri][ci]=flag;});
-    }
-    return rows;
   }
   function normalizePages(pages){
     const clean=(Array.isArray(pages)?pages:[]).filter(p=>p&&Array.isArray(p.rows));
@@ -268,7 +211,6 @@
         if(response?.ok===false)throw new Error(response.error||'Page scraping failed.');
         const result=response?.result||response?.context?.result||{};
         const normalized=normalizePages(result.pages);
-        if(normalized.rows.length)await applySvgBooleanCells(normalized.rows,result,url,options);
         if(!normalized.headers.length)throw new Error('No table data was extracted on page '+(index+1)+'.');
         if(!headers.length)headers=normalized.headers;
         for(const row of normalized.rows){while(row.length<headers.length)row.push('');allRows.push(row.slice(0,headers.length));}
