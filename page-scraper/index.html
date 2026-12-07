@@ -151,11 +151,15 @@
         {type:'retry',attempts:6,delayMs:450,steps:[
           {type:'dom',session:'main',command:{op:'table',selector:tableSelector},storeAs:'vars.pageTable'}
         ]},
-        // Keep HTML within this *single-page* RPC only; never accumulate HTML over many pages.
-        {type:'dom',session:'main',command:{op:'html',selector:tableSelector},storeAs:'vars.pageHtml'},
+        // Never send a table's HTML/SVG markup through Host; it can exceed 64 MiB.
+        // Count SVG-bearing columns using tiny numeric DOM responses, then probe only
+        // individual SVG elements in a separate, bounded workflow when required.
+        {type:'dom',session:'main',command:{op:'count',selector:tableSelector+' tbody svg'},storeAs:'vars.svgCount'},
+        ...Array.from({length:64},(_,col)=>({type:'dom',session:'main',command:{op:'count',selector:tableSelector+' tbody td:nth-child('+(col+1)+') svg'},storeAs:'result.svgCol'+col,when:truthy('vars.svgCount')})),
+        {type:'set',path:'result.svgCount',value:'{{vars.svgCount}}'},
         {type:'dom',session:'main',command:{op:'snapshot',maxText:1},storeAs:'vars.snapshot'},
         ...nextSteps,
-        {type:'set',path:'result.pages',value:[{headers:'{{vars.pageTable.headers}}',rows:'{{vars.pageTable.rows}}',tableHtml:'{{vars.pageHtml}}'}]},
+        {type:'set',path:'result.pages',value:[{headers:'{{vars.pageTable.headers}}',rows:'{{vars.pageTable.rows}}'}]},
         {type:'set',path:'result.title',value:'{{vars.snapshot.title}}'},
         {type:'set',path:'result.finalUrl',value:'{{vars.snapshot.url}}'},
         {type:'set',path:'result.hasNext',value:'{{vars.hasNext}}'},
@@ -166,39 +170,54 @@
       ]
     };
   }
-  // Host 13.0.24's generic table primitive reads text only. Reconcile the
-  // corresponding table HTML, without changing Host or using privileged DOM code.
-  function svgBooleanFromCell(td){
-    if(!td)return null;
-    const svg=td.querySelector('svg');
-    if(!svg)return null;
-    const plain=(td.textContent||'').trim();
-    if(plain)return null; // Never override real labels or numbers.
-    if(svg.querySelector('polyline'))return '1';
-    const lines=[...svg.querySelectorAll('line')];
+  // Host 13.0.24 returns textual table cells. Ask for the *SVG element only*
+  // for empty cells in SVG-bearing columns, never the table/row HTML.
+  function svgBooleanFromMarkup(markup){
+    if(!markup||typeof markup!=='string')return null;
+    const doc=new DOMParser().parseFromString('<svg xmlns="http://www.w3.org/2000/svg">'+markup+'</svg>','image/svg+xml');
+    const svg=doc.documentElement;
+    const polylines=svg.querySelectorAll('polyline');
+    if(polylines.length>=2)return '0';
+    if(polylines.length===1)return '1';
+    const lines=svg.querySelectorAll('line');
     if(lines.length>=2)return '0';
     const paths=[...svg.querySelectorAll('path')];
     if(paths.length>=2)return '0';
-    const token=[svg.getAttribute('class'),svg.getAttribute('aria-label'),svg.getAttribute('data-icon'),td.getAttribute('title'),td.getAttribute('aria-label')].filter(Boolean).join(' ').toLowerCase();
-    if(/(^|[^a-z])(cross|close|times|xmark|cancel|false|unchecked|no)([^a-z]|$)/.test(token))return '0';
-    // Common one-path X: four short diagonal segments joined by M/L commands.
-    if(paths.length===1){const d=String(paths[0].getAttribute('d')||'');
+    if(paths.length===1){
+      const d=String(paths[0].getAttribute('d')||'');
       if(/\b(?:M|m)[^A-Za-z]*[lL][^A-Za-z]*(?:[mM][^A-Za-z]*[lL][^A-Za-z]*)/.test(d))return '0';
     }
     return null;
   }
-  function patchSvgCellsFromHtml(rows,tableHtml){
-    if(!tableHtml||!Array.isArray(rows))return rows;
-    const doc=new DOMParser().parseFromString('<table>'+tableHtml+'</table>','text/html');
-    const trs=[...doc.querySelectorAll('table tbody tr')];
-    for(let ri=0;ri<Math.min(rows.length,trs.length);ri++){
-      const tds=[...trs[ri].querySelectorAll(':scope > td')];
-      for(let ci=0;ci<Math.min(rows[ri].length,tds.length);ci++){
-        const value=String(rows[ri][ci]??'').trim();
-        if(value&&value!=='<svg'&&!/^<svg[\s>]/i.test(value))continue;
-        const flag=svgBooleanFromCell(tds[ci]);
-        if(flag!==null)rows[ri][ci]=flag;
-      }
+  function buildSvgProbeWorkflow(url,options,cells){
+    const tableSelector=options.tableSelector||'table';
+    return {id:'page-scraper-icons',lifecycle:{closeTabsOnFinish:true},workflow:[
+      {type:'tab.open',session:'main',url,active:false,waitComplete:true,timeoutMs:options.timeoutMs},
+      ...cells.map(({ri,ci},i)=>({type:'dom',session:'main',command:{op:'html',selector:tableSelector+' tbody tr:nth-child('+(ri+1)+') > td:nth-child('+(ci+1)+') svg'},storeAs:'result.icon'+i}))
+    ]};
+  }
+  async function applySvgBooleanCells(rows,pageResult,url,options){
+    const total=Number(pageResult.svgCount)||0;
+    if(!total)return rows;
+    if(rows.some(r=>r.length>64))throw new Error('SVG conversion requires at most 64 columns in this Host-compatible version. No file was exported.');
+    const iconCols=[];
+    for(let ci=0;ci<64;ci++)if(Number(pageResult['svgCol'+ci])>0)iconCols.push(ci);
+    if(!iconCols.length)throw new Error('SVG icons detected but their columns could not be identified. No file was exported.');
+    const candidates=[];
+    rows.forEach((row,ri)=>iconCols.forEach(ci=>{
+      const text=String(row[ci]??'').trim();
+      if(!text||/^<svg[\s>]/i.test(text))candidates.push({ri,ci});
+    }));
+    if(!candidates.length)return rows;
+    // Small RPCs: each response contains only SVG *child markup* for at most 180 cells.
+    const BATCH=180;
+    for(let start=0;start<candidates.length;start+=BATCH){
+      const batch=candidates.slice(start,start+BATCH);
+      setStatus('Reading SVG flags '+(start+1)+'–'+(start+batch.length)+' of '+candidates.length+' without transferring table HTML…');
+      const r=await sendMessage({type:'RUN_UNIVERSAL_WORKFLOW',op:'page-scraper',definition:buildSvgProbeWorkflow(url,options,batch),inputs:{},runId:'page-scraper-icons-'+Date.now()+'-'+start});
+      if(r?.ok===false)throw new Error('SVG flags could not be read: '+(r.error||'unknown error')+'. No file was exported.');
+      const values=r?.result||r?.context?.result||{};
+      batch.forEach(({ri,ci},i)=>{const flag=svgBooleanFromMarkup(values['icon'+i]);if(flag!==null)rows[ri][ci]=flag;});
     }
     return rows;
   }
@@ -211,7 +230,7 @@
     if(headers.length<width)headers=[...headers,...Array.from({length:width-headers.length},(_,i)=>`Column ${headers.length+i+1}`)];
     const rows=[];
     for(const page of clean){
-      const fixed=patchSvgCellsFromHtml(page.rows.map(r=>Array.isArray(r)?r.slice():[]),page.tableHtml||'');
+      const fixed=page.rows.map(r=>Array.isArray(r)?r.slice():[]);
       for(const raw of fixed){
         const row=Array.isArray(raw)?raw.map(v=>v==null?'':String(v)):[];
         while(row.length<headers.length)row.push('');
@@ -249,6 +268,7 @@
         if(response?.ok===false)throw new Error(response.error||'Page scraping failed.');
         const result=response?.result||response?.context?.result||{};
         const normalized=normalizePages(result.pages);
+        if(normalized.rows.length)await applySvgBooleanCells(normalized.rows,result,url,options);
         if(!normalized.headers.length)throw new Error('No table data was extracted on page '+(index+1)+'.');
         if(!headers.length)headers=normalized.headers;
         for(const row of normalized.rows){while(row.length<headers.length)row.push('');allRows.push(row.slice(0,headers.length));}
