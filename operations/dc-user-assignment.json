@@ -120,8 +120,9 @@
       "afterSubmitMs": 1500,
       "progress": "Assigning Distribution Centers…",
       "terminalMatchBehavior": "stop",
-      "terminalSuccessMessage": "DC assignment completed successfully. User and DC relation already exists.",
+      "terminalSuccessMessage": "DC User relation already exists; moving on to Distribution Centers extraction.",
       "terminalSuccessTexts": [
+        "0 - User and DC relation already exists",
         "User and DC relation already exists"
       ]
     },
@@ -131,8 +132,8 @@
     }
   ],
   "retryPolicy": {
-    "attempts": 3,
-    "delayMs": 1500
+    "attempts": 1,
+    "delayMs": 0
   },
   "runtimeContract": "stable-host-12",
   "businessLogicOwner": "remote",

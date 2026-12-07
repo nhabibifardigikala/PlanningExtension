@@ -2,7 +2,7 @@
   "enabled": true,
   "handler": "generic",
   "requiresCredentials": true,
-  "description": "Step 1: DC User Assignment is performed by the Agents pre-operation. An existing relation is a success. Step 2: extract the visible Distribution Centers table directly from the specified URL, using Page Scraper-style pagination without changing table columns.",
+  "description": "First DC User via the Agent pre-operation (existing relation counts as success), then Page Scraper-style extraction from the provided Distribution Centers URL.",
   "inputs": [
     {
       "name": "_openPage",
@@ -78,8 +78,8 @@
     }
   ],
   "retryPolicy": {
-    "attempts": 3,
-    "delayMs": 1500
+    "attempts": 1,
+    "delayMs": 0
   },
   "uiMode": "form",
   "runLabel": "Run Extraction",
@@ -111,7 +111,7 @@
       "prependColumns": []
     }
   },
-  "remoteBehaviorVersion": 580,
+  "remoteBehaviorVersion": 581,
   "runtimeContract": "stable-host-13",
   "businessLogicOwner": "remote",
   "keepTabActive": true,

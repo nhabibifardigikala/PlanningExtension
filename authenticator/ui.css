@@ -8,3 +8,21 @@ html[data-countdown-mode="battery"] .otp-countdown::before{content:"";position:a
 html[data-countdown-mode="battery"] .otp-countdown::after{content:"";position:absolute;top:-13px;left:50%;width:24px;height:9px;transform:translateX(-50%);border-radius:5px 5px 2px 2px;background:var(--text)}
 .otp-wrap{align-items:center!important;gap:20px!important}.otp{font-size:calc(1.72rem * var(--auth-code-scale))!important}.toolbar{position:sticky;top:0;z-index:3;background:var(--bg);padding-top:4px}.tab-panel{padding-bottom:18px}
 @media(max-width:620px){.otp{font-size:calc(1.44rem * var(--auth-code-scale))!important}html[data-countdown-mode="battery"] .otp-countdown{width:50px!important;min-width:50px!important;height:100px!important;flex-basis:50px!important}html[data-countdown-mode="battery"] .otp-countdown::after{width:20px}}
+
+
+/* V581: unified DigiExpress authenticator, applied after legacy remote CSS. */
+:root{--auth-gradient:linear-gradient(125deg,#1c5ce7,#3f84f8 64%,#19b9bd);}
+body{background:var(--bg)!important}
+.auth-shell{max-width:1200px!important;padding:16px 18px 26px!important}
+.auth-header{background:var(--auth-gradient)!important;border:0!important;border-radius:18px!important;padding:15px 19px!important;box-shadow:0 10px 26px rgba(35,99,211,.18)!important}
+.auth-brand strong,.auth-subtitle{color:#fff!important}.auth-brand strong{font-size:21px!important}
+.auth-logo{width:46px!important;height:46px!important;border-radius:14px!important;background:rgba(255,255,255,.18)!important;color:#fff!important;box-shadow:none!important}
+.auth-logo::before{background:#fff!important;inset:10px!important}.auth-logo svg{display:none!important}
+#app{border:1px solid var(--line)!important;border-radius:18px!important;padding:18px!important;box-shadow:0 8px 24px rgba(18,40,73,.06)!important;background:var(--panel)!important}
+.toolbar{gap:12px!important}.search-wrap input{border-radius:12px!important;background:var(--bg)!important}
+.primary-small,.primary-wide{background:var(--auth-gradient)!important;color:#fff!important;border:0!important;border-radius:12px!important}
+.codes{gap:12px!important}.code-card{border:1px solid var(--line)!important;border-radius:15px!important;background:var(--card)!important;box-shadow:0 4px 16px rgba(19,44,83,.06)!important}
+.otp{color:var(--accent)!important;font-size:28px!important}.tabs{position:static!important;left:auto!important;bottom:auto!important;transform:none!important;margin:17px 0 0!important;border-radius:12px!important;background:var(--bg)!important;box-shadow:none!important}
+.tabs button.active{background:var(--auth-gradient)!important;color:#fff!important}.tab-panel{background:var(--bg)!important;border-radius:15px!important}
+html[data-theme=dark] .auth-header{background:linear-gradient(125deg,#123b81,#2456a8 65%,#11757c)!important}
+@media(max-width:760px){.auth-shell{padding:10px!important}.auth-header{padding:13px!important}.codes{grid-template-columns:1fr!important}.tabs{width:100%!important}.tabs button{flex:1!important}}

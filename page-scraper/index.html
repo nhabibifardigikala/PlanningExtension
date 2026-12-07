@@ -97,7 +97,7 @@
   async function getRuns(){const x=await db();return new Promise((resolve,reject)=>{const tx=x.transaction(STORE,'readonly');const req=tx.objectStore(STORE).getAll();req.onsuccess=()=>resolve((req.result||[]).sort((a,b)=>b.createdAt-a.createdAt));req.onerror=()=>reject(req.error)});}
   async function deleteRun(id){const x=await db();return new Promise((resolve,reject)=>{const tx=x.transaction(STORE,'readwrite');tx.objectStore(STORE).delete(id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)});}
   function safeName(url,title){let host='page';try{host=new URL(url).hostname.replace(/[^a-z0-9.-]+/gi,'_')}catch(_){}const stamp=new Date().toISOString().replace(/[:.]/g,'-');const t=String(title||'').trim().replace(/[^a-z0-9_-]+/gi,'_').slice(0,42);return `page_scraper_${t||host}_${stamp}.xlsx`;}
-  async function exportRun(run,saveAs=false){return sendMessage({type:'EXPORT_GENERIC_XLSX',headers:run.headers||[],rows:run.rows||[],sheetName:'Page Scraper',filename:run.filename||'page_scraper.xlsx',saveAs});}
+  async function exportRun(run,saveAs=false){if(JSON.stringify({headers:run.headers,rows:run.rows}).length>8*1024*1024)return exportCsvChunks(run);return sendMessage({type:'EXPORT_GENERIC_XLSX',headers:run.headers||[],rows:run.rows||[],sheetName:'Page Scraper',filename:run.filename||'page_scraper.xlsx',saveAs});}
   function setStatus(text,kind=''){const s=$('status');s.className='status show'+(kind?' '+kind:'');$('statusText').textContent=text;}
   function setBusy(value){$('run').disabled=value;$('run').classList.toggle('running',value);$('runText').textContent=value?'Scraping pages...':'Start scraping';$('progressBar').style.width=value?'72%':'0%';}
   async function renderHistory(){const runs=(await getRuns()).slice(0,5);const root=$('history');root.replaceChildren();if(!runs.length){const e=document.createElement('div');e.className='history-empty';e.textContent='No history yet.';root.append(e);return}for(const run of runs){const card=document.createElement('article');card.className='history-item';const head=document.createElement('div');head.className='history-title';const name=document.createElement('strong');name.textContent=run.filename;const time=document.createElement('time');time.textContent=new Date(run.createdAt).toLocaleString();head.append(name,time);const url=document.createElement('div');url.className='history-url';url.title=run.url;url.textContent=run.url;const meta=document.createElement('div');meta.className='history-meta';meta.textContent=`${run.pages} page(s)  |  ${run.totalRows} row(s)  |  ${run.headers.length} column(s)`;const actions=document.createElement('div');actions.className='history-actions';const dl=document.createElement('button');dl.className='button';dl.type='button';dl.textContent='Download Excel';dl.onclick=async()=>{dl.disabled=true;try{await exportRun(run,false)}catch(e){setStatus(e.message,'error')}finally{dl.disabled=false}};const rm=document.createElement('button');rm.className='button';rm.type='button';rm.textContent='Remove';rm.onclick=async()=>{await deleteRun(run.id);await renderHistory()};actions.append(dl,rm);card.append(head,url,meta,actions);root.append(card)}}
@@ -141,55 +141,27 @@
   function buildWorkflow(options){
     const tableSelector=options.tableSelector||'table';
     const nextSteps=options.nextSelector
-      ? [
-          {type:'set',path:'vars.nextSelector',value:options.nextSelector},
-          {type:'dom',session:'main',command:{op:'exists',selector:'{{vars.nextSelector}}'},storeAs:'vars.hasNext'}
-        ]
+      ? [{type:'set',path:'vars.nextSelector',value:options.nextSelector},
+         {type:'dom',session:'main',command:{op:'exists',selector:'{{vars.nextSelector}}'},storeAs:'vars.hasNext'}]
       : [...autoNextSteps(),{type:'set',path:'vars.hasNext',value:'{{vars.nextSelector}}'}];
-    const pageSteps=[
-      {type:'retry',attempts:8,delayMs:500,steps:[
-        {type:'dom',session:'main',command:{op:'snapshot',maxText:1},storeAs:'vars.snapshot'},
-        {type:'dom',session:'main',command:{op:'text',selector:tableSelector},storeAs:'vars.tableText'}
-      ]},
-      {type:'set',path:'vars.marker',value:'{{vars.snapshot.url}}|{{vars.tableText}}'},
-      {type:'if',condition:{left:'{{vars.marker}}',operator:'equals',right:'{{vars.previousMarker}}'},then:[
-        {type:'set',path:'vars.continue',value:false},
-        {type:'set',path:'result.stopReason',value:'Pagination stopped because the page content did not change.'}
-      ],else:[
-        {type:'retry',attempts:5,delayMs:400,steps:[
-          {type:'dom',session:'main',command:{op:'table',selector:tableSelector},storeAs:'vars.pageTable'},
-          {type:'dom',session:'main',command:{op:'html',selector:tableSelector},storeAs:'vars.pageTableHtml'}
+    return {
+      id:'page-scraper',lifecycle:{closeTabsOnFinish:true},
+      workflow:[
+        {type:'tab.open',session:'main',url:'{{input.url}}',active:true,waitComplete:true,timeoutMs:options.timeoutMs},
+        {type:'retry',attempts:6,delayMs:450,steps:[
+          {type:'dom',session:'main',command:{op:'table',selector:tableSelector},storeAs:'vars.pageTable'}
         ]},
-        {type:'array.push',path:'result.pages',value:{headers:'{{vars.pageTable.headers}}',rows:'{{vars.pageTable.rows}}',tableHtml:'{{vars.pageTableHtml}}'}},
+        // Keep HTML within this *single-page* RPC only; never accumulate HTML over many pages.
+        {type:'dom',session:'main',command:{op:'html',selector:tableSelector},storeAs:'vars.pageHtml'},
+        {type:'dom',session:'main',command:{op:'snapshot',maxText:1},storeAs:'vars.snapshot'},
+        ...nextSteps,
+        {type:'set',path:'result.pages',value:[{headers:'{{vars.pageTable.headers}}',rows:'{{vars.pageTable.rows}}',tableHtml:'{{vars.pageHtml}}'}]},
         {type:'set',path:'result.title',value:'{{vars.snapshot.title}}'},
         {type:'set',path:'result.finalUrl',value:'{{vars.snapshot.url}}'},
-        {type:'set',path:'vars.previousMarker',value:'{{vars.marker}}'},
-        ...nextSteps,
+        {type:'set',path:'result.hasNext',value:'{{vars.hasNext}}'},
         {type:'if',condition:truthy('vars.hasNext'),then:[
-          {type:'retry',attempts:3,delayMs:350,steps:[
-            {type:'dom',session:'main',command:{op:'click',selector:'{{vars.nextSelector}}'}}
-          ]},
-          {type:'retry',attempts:40,delayMs:250,steps:[
-            {type:'dom',session:'main',command:{op:'snapshot',maxText:1},storeAs:'vars.afterClickSnapshot'}
-          ],until:{left:'{{vars.afterClickSnapshot.url}}',operator:'notEquals',right:'{{vars.snapshot.url}}'}},
-          {type:'sleep',ms:options.pageDelayMs}
-        ],else:[
-          {type:'set',path:'vars.continue',value:false},
-          {type:'set',path:'result.stopReason',value:'No next page was found.'}
-        ]}
-      ]}
-    ];
-    return {
-      id:'page-scraper',
-      lifecycle:{closeTabsOnFinish:!options.keepTabOpen},
-      workflow:[
-        {type:'set',path:'result.pages',value:[]},
-        {type:'set',path:'result.stopReason',value:'Maximum page limit reached.'},
-        {type:'set',path:'vars.continue',value:true},
-        {type:'set',path:'vars.previousMarker',value:''},
-        {type:'tab.open',session:'main',url:'{{input.url}}',active:true,waitComplete:true,timeoutMs:options.timeoutMs},
-        {type:'forEach',items:Array.from({length:options.maxPages},(_,i)=>i),item:'vars.pageIndex',steps:[
-          {type:'sequence',when:truthy('vars.continue'),steps:pageSteps}
+          {type:'dom',session:'main',command:{op:'attr',selector:'{{vars.nextSelector}}',name:'href'},storeAs:'vars.nextHref'},
+          {type:'set',path:'result.nextHref',value:'{{vars.nextHref}}'}
         ]}
       ]
     };
@@ -249,26 +221,55 @@
     return {headers,rows,pages:clean.length};
   }
 
+  // Avoid runtime message limits: a single RPC contains ONE page, not all pages.
+  // Keep only normalized cells client-side; large exports are streamed as CSV parts.
+  function csvCell(v){const text=String(v??'');return /[,"\r\n]/.test(text)?'"'+text.replace(/"/g,'""')+'"':text;}
+  async function exportCsvChunks(run){
+    const maxChars=5*1024*1024;
+    let part=1,buf='\ufeff'+run.headers.map(csvCell).join(',')+'\r\n';
+    function download(text,number){const blob=new Blob([text],{type:'text/csv;charset=utf-8'});const href=URL.createObjectURL(blob),a=document.createElement('a');a.href=href;a.download=run.filename.replace(/\.xlsx$/i,'')+'-part-'+number+'.csv';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(href),20000);}
+    for(const row of run.rows){const line=row.map(csvCell).join(',')+'\r\n';if(buf.length+line.length>maxChars&&buf.length>run.headers.join(',').length+5){download(buf,part++);buf='\ufeff'+run.headers.map(csvCell).join(',')+'\r\n';}buf+=line;}
+    if(buf.length)download(buf,part);
+  }
   $('run').addEventListener('click',async()=>{
-    const url=$('url').value.trim();
-    try{const u=new URL(url);if(u.protocol!=='https:')throw new Error('Enter a valid HTTPS URL.')}catch(e){setStatus(e.message||'Enter a valid HTTPS URL.','error');return}
+    const startUrl=$('url').value.trim();
+    try{const u=new URL(startUrl);if(u.protocol!=='https:')throw new Error('Enter a valid HTTPS URL.')}catch(e){setStatus(e.message||'Enter a valid HTTPS URL.','error');return}
     const maxPages=Math.max(1,Math.min(10000,Number($('maxPages').value)||5000));
     const timeoutMs=Math.max(3000,Math.min(120000,(Number($('timeout').value)||30)*1000));
-    const options={url,tableSelector:$('tableSelector').value.trim(),nextSelector:$('nextSelector').value.trim(),maxPages,timeoutMs,pageDelayMs:900,keepTabOpen:$('keepTab').checked};
+    const options={tableSelector:$('tableSelector').value.trim(),nextSelector:$('nextSelector').value.trim(),maxPages,timeoutMs};
     setBusy(true);$('result').classList.remove('show');setStatus('Checking access to the target domain...');
     try{
-      await ensurePermission(url);
-      setStatus('Opening the page and extracting paginated table data...');
-      const response=await sendMessage({type:'RUN_UNIVERSAL_WORKFLOW',op:'page-scraper',definition:buildWorkflow(options),inputs:{url},runId:'page-scraper-'+Date.now()});
-      if(response?.ok===false)throw new Error(response.error||'Page scraping failed.');
-      const result=response?.result||response?.context?.result||{};
-      const normalized=normalizePages(result.pages);
-      if(!normalized.headers.length)throw new Error('No table data was extracted. Use Table CSS selector if the page contains more than one table.');
-      const run={id:'run_'+Date.now()+'_'+Math.random().toString(36).slice(2,8),createdAt:Date.now(),url,title:result.title||'',pages:normalized.pages,totalRows:normalized.rows.length,headers:normalized.headers,rows:normalized.rows,stopReason:result.stopReason||'',finalUrl:result.finalUrl||url,filename:safeName(url,result.title)};
+      await ensurePermission(startUrl);
+      let url=startUrl,firstTitle='',allRows=[],headers=[],seen=new Set(),count=0,reason='';
+      for(let index=0;index<maxPages;index++){
+        if(seen.has(url)){reason='Pagination URL repeated; extraction stopped safely.';break;}
+        seen.add(url);
+        setStatus('Extracting page '+(index+1)+' of up to '+maxPages+' (one request per page)...');
+        const response=await sendMessage({type:'RUN_UNIVERSAL_WORKFLOW',op:'page-scraper',definition:buildWorkflow(options),inputs:{url},runId:'page-scraper-'+Date.now()+'-'+index});
+        if(response?.ok===false)throw new Error(response.error||'Page scraping failed.');
+        const result=response?.result||response?.context?.result||{};
+        const normalized=normalizePages(result.pages);
+        if(!normalized.headers.length)throw new Error('No table data was extracted on page '+(index+1)+'.');
+        if(!headers.length)headers=normalized.headers;
+        for(const row of normalized.rows){while(row.length<headers.length)row.push('');allRows.push(row.slice(0,headers.length));}
+        count++;firstTitle=firstTitle||result.title||'';
+        if(!result.hasNext||result.hasNext==='false'){reason='Last page reached.';break;}
+        const href=String(result.nextHref||'').trim();
+        if(!href||href==='#'||/^javascript:/i.test(href)){
+          reason='Next page uses JavaScript/AJAX without a navigable URL; stopped after '+count+' pages to avoid incomplete or duplicate data.';
+          break;
+        }
+        const next=new URL(href,result.finalUrl||url).href;
+        if(next===url){reason='Next page URL does not advance; stopped safely.';break;}
+        url=next;
+      }
+      if(!headers.length)throw new Error('No table data was extracted.');
+      const run={id:'run_'+Date.now()+'_'+Math.random().toString(36).slice(2,8),createdAt:Date.now(),url:startUrl,title:firstTitle,pages:count,totalRows:allRows.length,headers,rows:allRows,stopReason:reason,finalUrl:url,filename:safeName(startUrl,firstTitle)};
       await saveRun(run);
-      setStatus('Extraction completed. Excel is downloading automatically...','ok');
-      await exportRun(run,false);
-      $('pages').textContent=String(run.pages);$('rows').textContent=String(run.totalRows);$('columns').textContent=String(run.headers.length);$('fileName').textContent=run.filename;$('stopReason').textContent=run.stopReason||'';$('result').classList.add('show');$('progressBar').style.width='100%';
+      const estimate=JSON.stringify({headers,rows:allRows}).length;
+      if(estimate>8*1024*1024){await exportCsvChunks(run);setStatus('Extraction finished. Large output downloaded as CSV parts to avoid the Host message limit.','ok');}
+      else{await exportRun(run,false);setStatus('Extraction finished. Excel downloaded.','ok');}
+      $('pages').textContent=String(count);$('rows').textContent=String(allRows.length);$('columns').textContent=String(headers.length);$('fileName').textContent=run.filename;$('stopReason').textContent=reason;$('result').classList.add('show');$('progressBar').style.width='100%';
       await renderHistory();
     }catch(e){setStatus(e.message||String(e),'error')}finally{setBusy(false)}
   });

@@ -1,14 +1,14 @@
 {
-  "configVersion": 580,
+  "configVersion": 581,
   "minEngineVersion": "13.0.0",
   "app": {
     "name": "Digiexpress",
-    "subtitle": "Planning Suite · Config 580",
+    "subtitle": "Planning Suite · Config 581",
     "logoUrl": "icons/logo.png?v=518",
-    "configVersion": 580
+    "configVersion": 581
   },
   "theme": "theme.json?v=518",
-  "settings": "settings.json?v=518",
+  "settings": "settings.json?v=581",
   "messages": "messages.json?v=518",
   "operations": [
     {
@@ -164,7 +164,7 @@
         "Extract Distribution Centers",
         "Extract DC Data"
       ],
-      "config": "operations/extract-distribution-centers.json?v=580",
+      "config": "operations/extract-distribution-centers.json?v=581",
       "description": "Extract Distribution Centers with 1000 rows per page and update DataSets → Distribution Centers (LG).",
       "runLabel": "Run Extraction",
       "uiMode": "form",
@@ -291,7 +291,7 @@
       "accessHeaders": [
         "Agents"
       ],
-      "config": "operations/data-set-update.json?v=580",
+      "config": "operations/data-set-update.json?v=581",
       "iconSvgPath": "M24 4a6 6 0 0 1 6 6v2h2a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6H16a6 6 0 0 1-6-6V18a6 6 0 0 1 6-6h2v-2a6 6 0 0 1 6-6Zm0 4a2 2 0 0 0-2 2v2h4v-2a2 2 0 0 0-2-2Zm-8 10a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V20a2 2 0 0 0-2-2H16Zm4 4a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5Zm8 0a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5ZM19 30h10v4H19v-4ZM6 20H2v10h4V20Zm40 0h-4v10h4V20Z",
       "description": "Run and schedule operational agents from one place.",
       "runLabel": "Agents",
@@ -553,7 +553,7 @@
       },
       "enabled": true,
       "minHostVersion": "13.0.24",
-      "config": "operations/page-scraper.json?v=580",
+      "config": "operations/page-scraper.json?v=581",
       "runLabel": "Open Page Scraper",
       "uiMode": "form",
       "inputs": [
@@ -868,7 +868,7 @@
         "DC User Assignment",
         "DC USER ASSIGNMENT"
       ],
-      "config": "operations/dc-user-assignment.json?v=378",
+      "config": "operations/dc-user-assignment.json?v=581",
       "iconSvgPath": "M18 7a8 8 0 1 1 0 16 8 8 0 0 1 0-16Zm0 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0 15c8 0 14 4.1 14 9v5H4v-5c0-4.9 6-9 14-9Zm0 4c-5.8 0-10 2.6-10 5v1h20v-1c0-2.4-4.2-5-10-5Zm20-12h6v4h-6v6h-4v-6h-6v-4h6v-6h4Z",
       "description": "Assign Distribution Centers to a user. Choose the saved access email or enter another email, then enter the desired DC count.",
       "runLabel": "Assign DCs",

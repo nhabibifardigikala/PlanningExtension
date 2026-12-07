@@ -30,10 +30,10 @@
   "authenticatorUi": {
     "contractVersion": 1,
     "title": "Authenticator",
-    "iconText": "Authenticator",
+    "iconText": "A",
     "countdownMode": "battery",
     "codeFontScale": 2.0,
-    "remoteCss": "authenticator/ui.css?v=342",
+    "remoteCss": "authenticator/ui.css?v=581",
     "labels": {
       "codes": "Codes",
       "add": "Add",
