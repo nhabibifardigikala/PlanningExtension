@@ -2,7 +2,7 @@
   "enabled": true,
   "handler": "generic",
   "requiresCredentials": true,
-  "description": "Extract Distribution Center data and prepare an Excel file for download.",
+  "description": "Step 1: DC User Assignment is performed by the Agents pre-operation. An existing relation is a success. Step 2: extract the visible Distribution Centers table directly from the specified URL, using Page Scraper-style pagination without changing table columns.",
   "inputs": [
     {
       "name": "_openPage",
@@ -19,199 +19,62 @@
     "retryDelayMs": 500,
     "completeTimeoutMs": 60000
   },
-  "successMessage": "Extraction completed. {{rowCount}} rows are ready.",
+  "successMessage": "Distribution Centers extracted successfully: {{rowCount}} rows.",
   "workflow": [
     {
       "action": "open",
-      "url": "https://lg.digikala.com/distribution-center/?per_page=1000",
-      "progress": "Opening Distribution Centers…",
-      "active": true
+      "url": "https://lg.digikala.com/distribution-center/?name_id=&has_fresh=&is_in_person=&is_large=&active=&per_page=1000&crud_tab_id=",
+      "active": true,
+      "progress": "Opening Distribution Centers list…"
     },
     {
       "action": "ensureLogin",
       "detectTimeoutMs": 15000,
-      "progress": "Checking authentication…"
-    },
-    {
-      "action": "navigate",
-      "url": "https://lg.digikala.com/distribution-center/?per_page=1000",
-      "progress": "Opening Distribution Center list…",
-      "completeTimeoutMs": 60000,
-      "active": true
-    },
-    {
-      "action": "wait",
-      "ms": 16000,
-      "progress": "Keeping Distribution Centers active while the page loads…"
+      "progress": "Checking Distribution Centers authentication…"
     },
     {
       "action": "waitFor",
-      "selector": "table",
-      "timeoutMs": 5000,
-      "intervalMs": 250,
-      "progress": "Waiting for table…",
-      "error": "Distribution Center table was not found.",
-      "stepAttempts": 6,
-      "stepRetryDelayMs": 750
+      "selector": "table thead th",
+      "timeoutMs": 22000,
+      "intervalMs": 350,
+      "stepAttempts": 2,
+      "stepRetryDelayMs": 600,
+      "progress": "Waiting for the table headers…",
+      "error": "Distribution Centers headers did not load."
     },
     {
       "action": "waitFor",
       "selector": "table tbody tr",
-      "timeoutMs": 12000,
-      "intervalMs": 300,
-      "progress": "Waiting for rows…",
-      "error": "Distribution Center rows were not available.",
-      "stepAttempts": 4,
-      "stepRetryDelayMs": 900
-    },
-    {
-      "action": "setPageZoom",
-      "zoom": 0.2,
-      "progress": "Preparing page…"
-    },
-    {
-      "action": "configureColumns",
-      "columns": {
-        "id": 1,
-        "name": 1,
-        "city": 1,
-        "iata": 1,
-        "vehicle_types": 0,
-        "district": 1,
-        "active": 1,
-        "has_fresh": 1,
-        "sort": 1,
-        "is_in_person": 1,
-        "is_large": 1,
-        "critical_time": 1,
-        "is_suburbs": 1,
-        "parent_dc_id": 1,
-        "postal_code": 0,
-        "is_drop_shipping_active": 1,
-        "is_ganje": 1,
-        "is_jet": 1,
-        "is_third_party": 1,
-        "child_dc_ids": 1,
-        "hash_id": 1,
-        "reference_id": 1,
-        "address": 0,
-        "alt_submit_type": 0,
-        "capacity": 0,
-        "city_id": 0,
-        "city_id--preview": 0,
-        "description": 0,
-        "direct": 0,
-        "distribution_center_district": 0,
-        "distribution_center_district--preview": 0,
-        "fmcg_warehouse_location_id": 0,
-        "fmcg_warehouse_location_id--preview": 0,
-        "has_time_scope": 0,
-        "iata_code": 0,
-        "is_deleted": 0,
-        "is_dms_active": 0,
-        "latitude": 0,
-        "longitude": 0,
-        "marketplace_seller_id": 0,
-        "marketplace_seller_id--preview": 0,
-        "non_fmcg_warehouse_location_id": 0,
-        "non_fmcg_warehouse_location_id--preview": 0,
-        "parent_dc_id--preview": 0,
-        "payment_source_id": 0,
-        "payment_source_id--preview": 0,
-        "picking_time_limitation": 0,
-        "prime_capacity_percentage": 0,
-        "provider_reference": 0,
-        "sla_from": 0,
-        "sla_to": 0,
-        "state_id": 0,
-        "state_id--preview": 0,
-        "virtual": 0
-      },
-      "options": {
-        "buttonSelector": "button",
-        "buttonText": "Columns",
-        "checkboxSelector": "ul#adminColumns input[type=\"checkbox\"]",
-        "menuTimeoutMs": 12000,
-        "afterEachMs": 50,
-        "closeAfter": false
-      },
-      "progress": "Preparing table columns…",
-      "error": "Could not prepare the Distribution Center table."
-    },
-    {
-      "action": "clickOutside",
-      "center": true,
-      "progress": "Applying table settings…"
-    },
-    {
-      "action": "wait",
-      "ms": 10000,
-      "progress": "Waiting for table update…"
-    },
-    {
-      "action": "navigate",
-      "url": "https://lg.digikala.com/distribution-center/?per_page=1000",
-      "progress": "Refreshing Distribution Center data…",
-      "completeTimeoutMs": 60000,
-      "active": true
-    },
-    {
-      "action": "wait",
-      "ms": 16000,
-      "progress": "Keeping refreshed Distribution Centers active while data loads…"
-    },
-    {
-      "action": "waitFor",
-      "selector": "table",
-      "timeoutMs": 5000,
-      "intervalMs": 250,
-      "progress": "Waiting for refreshed table…",
-      "error": "Distribution Center table was not available after refresh.",
-      "stepAttempts": 6,
-      "stepRetryDelayMs": 750
-    },
-    {
-      "action": "waitFor",
-      "selector": "table tbody tr",
-      "timeoutMs": 12000,
-      "intervalMs": 300,
-      "progress": "Waiting for refreshed rows…",
-      "error": "Distribution Center rows were not available after refresh.",
-      "stepAttempts": 4,
-      "stepRetryDelayMs": 900
-    },
-    {
-      "action": "setPageZoom",
-      "zoom": 0.2,
-      "progress": "Preparing refreshed page…"
-    },
-    {
-      "action": "wait",
-      "ms": 18000,
-      "progress": "Waiting for data to finish loading…"
+      "timeoutMs": 25000,
+      "intervalMs": 400,
+      "stepAttempts": 2,
+      "stepRetryDelayMs": 600,
+      "progress": "Waiting for the first table rows…",
+      "error": "Distribution Centers rows did not load."
     },
     {
       "action": "extractPaginatedTable",
       "nextSelector": "a[aria-label=\"Next page\"]",
-      "timeoutMs": 90000,
-      "expectedRowsPerPage": 1000,
+      "timeoutMs": 35000,
+      "expectedRowsPerPage": 0,
       "allowLastPagePartial": true,
-      "pollMs": 2000,
-      "afterPageMs": 500,
+      "pollMs": 450,
+      "afterPageMs": 400,
+      "maxPages": 100,
       "dedupe": false,
-      "maxPages": 1000,
       "ignoreLastActionColumn": true,
       "parser": {
         "tableSelector": "table",
         "svgBoolean": true
       },
-      "pageProgress": "Extracting Distribution Center page {{page}}…",
+      "pageProgress": "Extracting Distribution Centers page {{page}}…",
       "progress": "Extracting Distribution Centers…",
-      "error": "No Distribution Center rows were found."
+      "error": "No Distribution Center rows were found.",
+      "stableMs": 2300
     },
     {
       "action": "closeTab",
-      "progress": "Closing Agent tab…"
+      "progress": "Closing Distribution Centers tab…"
     }
   ],
   "retryPolicy": {
@@ -248,11 +111,11 @@
       "prependColumns": []
     }
   },
-  "remoteBehaviorVersion": 12,
-  "runtimeContract": "stable-host-12",
+  "remoteBehaviorVersion": 580,
+  "runtimeContract": "stable-host-13",
   "businessLogicOwner": "remote",
   "keepTabActive": true,
-  "foregroundReason": "LG defers table rendering in background tabs. DC User Assignment and Distribution Centers are both kept in the foreground during critical loading and selection windows through remote configuration.",
+  "foregroundReason": "The LG table is rendered reliably in the foreground; the existing DC User Assignment pre-operation runs first in the Agents pipeline.",
   "output": {
     "type": "excel"
   },

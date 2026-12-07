@@ -157,9 +157,10 @@
         {type:'set',path:'result.stopReason',value:'Pagination stopped because the page content did not change.'}
       ],else:[
         {type:'retry',attempts:5,delayMs:400,steps:[
-          {type:'dom',session:'main',command:{op:'table',selector:tableSelector},storeAs:'vars.pageTable'}
+          {type:'dom',session:'main',command:{op:'table',selector:tableSelector},storeAs:'vars.pageTable'},
+          {type:'dom',session:'main',command:{op:'html',selector:tableSelector},storeAs:'vars.pageTableHtml'}
         ]},
-        {type:'array.push',path:'result.pages',value:'{{vars.pageTable}}'},
+        {type:'array.push',path:'result.pages',value:{headers:'{{vars.pageTable.headers}}',rows:'{{vars.pageTable.rows}}',tableHtml:'{{vars.pageTableHtml}}'}},
         {type:'set',path:'result.title',value:'{{vars.snapshot.title}}'},
         {type:'set',path:'result.finalUrl',value:'{{vars.snapshot.url}}'},
         {type:'set',path:'vars.previousMarker',value:'{{vars.marker}}'},
@@ -193,6 +194,42 @@
       ]
     };
   }
+  // Host 13.0.24's generic table primitive reads text only. Reconcile the
+  // corresponding table HTML, without changing Host or using privileged DOM code.
+  function svgBooleanFromCell(td){
+    if(!td)return null;
+    const svg=td.querySelector('svg');
+    if(!svg)return null;
+    const plain=(td.textContent||'').trim();
+    if(plain)return null; // Never override real labels or numbers.
+    if(svg.querySelector('polyline'))return '1';
+    const lines=[...svg.querySelectorAll('line')];
+    if(lines.length>=2)return '0';
+    const paths=[...svg.querySelectorAll('path')];
+    if(paths.length>=2)return '0';
+    const token=[svg.getAttribute('class'),svg.getAttribute('aria-label'),svg.getAttribute('data-icon'),td.getAttribute('title'),td.getAttribute('aria-label')].filter(Boolean).join(' ').toLowerCase();
+    if(/(^|[^a-z])(cross|close|times|xmark|cancel|false|unchecked|no)([^a-z]|$)/.test(token))return '0';
+    // Common one-path X: four short diagonal segments joined by M/L commands.
+    if(paths.length===1){const d=String(paths[0].getAttribute('d')||'');
+      if(/\b(?:M|m)[^A-Za-z]*[lL][^A-Za-z]*(?:[mM][^A-Za-z]*[lL][^A-Za-z]*)/.test(d))return '0';
+    }
+    return null;
+  }
+  function patchSvgCellsFromHtml(rows,tableHtml){
+    if(!tableHtml||!Array.isArray(rows))return rows;
+    const doc=new DOMParser().parseFromString('<table>'+tableHtml+'</table>','text/html');
+    const trs=[...doc.querySelectorAll('table tbody tr')];
+    for(let ri=0;ri<Math.min(rows.length,trs.length);ri++){
+      const tds=[...trs[ri].querySelectorAll(':scope > td')];
+      for(let ci=0;ci<Math.min(rows[ri].length,tds.length);ci++){
+        const value=String(rows[ri][ci]??'').trim();
+        if(value&&value!=='<svg'&&!/^<svg[\s>]/i.test(value))continue;
+        const flag=svgBooleanFromCell(tds[ci]);
+        if(flag!==null)rows[ri][ci]=flag;
+      }
+    }
+    return rows;
+  }
   function normalizePages(pages){
     const clean=(Array.isArray(pages)?pages:[]).filter(p=>p&&Array.isArray(p.rows));
     if(!clean.length)return {headers:[],rows:[],pages:0};
@@ -202,7 +239,8 @@
     if(headers.length<width)headers=[...headers,...Array.from({length:width-headers.length},(_,i)=>`Column ${headers.length+i+1}`)];
     const rows=[];
     for(const page of clean){
-      for(const raw of page.rows){
+      const fixed=patchSvgCellsFromHtml(page.rows.map(r=>Array.isArray(r)?r.slice():[]),page.tableHtml||'');
+      for(const raw of fixed){
         const row=Array.isArray(raw)?raw.map(v=>v==null?'':String(v)):[];
         while(row.length<headers.length)row.push('');
         rows.push(row.slice(0,headers.length));

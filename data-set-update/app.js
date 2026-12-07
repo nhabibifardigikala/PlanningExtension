@@ -312,7 +312,7 @@
     try{
       await assertAgentsAccess();
       await assertJobHostCompatibility(JOBS[id]);
-      run.classList.add('running');run.classList.add('cancel-mode');setRunButtonVisual(run,true,JOBS[id].label);mini.textContent=(id==='distribution-centers'||id==='distribution-centers-dspace')?'Assigning 100 DCs…':(id==='pickup-polygons'||id==='pickup-polygons-dspace'?'Opening Drop Shipping Pickup Polygons…':(id==='delivery-polygons'||id==='delivery-polygons-dspace'?'Opening Admin DC Polygons…':((id==='rejected-shipments-sync'||id==='rejected-shipments-dspace')?'Synchronizing rejected shipments…':'Synchronizing IATA codes…')));mini.className='dataset-mini-status busy';
+      run.classList.add('running');run.classList.add('cancel-mode');setRunButtonVisual(run,true,JOBS[id].label);mini.textContent=(id==='distribution-centers'||id==='distribution-centers-dspace')?'Checking DC User relation, then extracting Distribution Centers…':(id==='pickup-polygons'||id==='pickup-polygons-dspace'?'Opening Drop Shipping Pickup Polygons…':(id==='delivery-polygons'||id==='delivery-polygons-dspace'?'Opening Admin DC Polygons…':((id==='rejected-shipments-sync'||id==='rejected-shipments-dspace')?'Synchronizing rejected shipments…':'Synchronizing IATA codes…')));mini.className='dataset-mini-status busy';
       let url=sharedWebAppUrl()||JOBS[id].webAppUrl||'';
       if(id==='rejected-shipments-sync')url=await resolveRejectedDatasetEndpoint();
       let job={...JOBS[id],...getJob(id),webAppUrl:url,preOperations:JOBS[id].preOperations,pipeline:JOBS[id].pipeline||getJob(id).pipeline||null,dspace:JOBS[id].dspace||getJob(id).dspace||null,retry:JOBS[id].retry||getJob(id).retry};
