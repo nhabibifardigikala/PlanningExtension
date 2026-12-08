@@ -49,28 +49,48 @@
       return {name,coordinates:parseCoordinates(r[coordI]),dcId:dcI>=0?r[dcI]:'',stateId:stateI>=0?r[stateI]:'',iata:iataI>=0?r[iataI]:'',district:districtI>=0?r[districtI]:'',natureId,submitType:submitI>=0?r[submitI]:'',active:activeI>=0?r[activeI]:1,timeScope:''};
     }).filter(r=>r.name&&r.coordinates.length);
   }
-  // Public DataSets Reader is independent of the user's Google Sheets permissions.
-  // Never fall back to sheets.readRows/GViz: those return 401/403 for users without
-  // direct spreadsheet access. All requests flow through the existing Host bridge.
-  async function load(source){
-    const sheetName=sheetFromSource(source);
+  // Fast Reader: fetch only the columns Coverage actually uses. The old implementation
+  // made one HTTP round trip per 50 rows and fetched every column.
+  const datasetCache=new Map();
+  function excelLetter(index){let s='',n=index+1;while(n){n--;s=String.fromCharCode(65+n%26)+s;n=Math.floor(n/26)}return s}
+  function columnSelection(headers){
+    const groups=[
+      ['Name','name','title','polygon title','coverage polygon title'],
+      ['coordinates','coordinate'],
+      ['distribution center id','dc id','distribution center','hub id','id'],
+      ['state id'],['IATA','iata','iata code'],['district'],
+      ['shipping nature id','shipping nature','shipping size id','shipping size'],
+      ['submit type','delivery type','type'],['active','is active']
+    ];
+    const found=[];
+    for(const aliases of groups){const i=findHeader(headers,aliases);if(i>=0&&!found.includes(i))found.push(i)}
+    if(findHeader(headers,groups[0])<0||findHeader(headers,groups[1])<0)
+      throw new Error('Polygon sheet must contain Name and coordinates columns. Headers: '+headers.join(' | '));
+    // Preserve header-to-value correspondence, including for columns in a new order.
+    return {headers:found.map(i=>headers[i]),columns:found.map(excelLetter)};
+  }
+  async function fetchSheet(sheetName){
     if(!globalThis.DXDataSets?.call)throw new Error('DataSets Reader bridge is unavailable. Reload DigiExpress and try again.');
-    const headers=[];
+    const meta=await DXDataSets.call('describeSheet',{sheetName});
+    if(!Array.isArray(meta.headers))throw new Error(sheetName+': invalid headers from Reader.');
+    const selected=columnSelection(meta.headers);
     const rows=[];
-    const pageSize=50;
-    let page=1,totalPages=1;
-    do {
-      const data=await DXDataSets.call('readPage',{sheetName,page,pageSize});
-      if(!Array.isArray(data?.headers)||!Array.isArray(data?.rows))throw new Error(sheetName+': invalid Reader page '+page);
-      if(page===1)headers.push(...data.headers);
-      else if(JSON.stringify(data.headers)!==JSON.stringify(headers))throw new Error(sheetName+': columns changed during pagination.');
-      rows.push(...data.rows);
-      totalPages=Math.max(1,Number(data.totalPages)||1);
-      if(page>Math.max(totalPages,10000))throw new Error(sheetName+': pagination limit exceeded.');
-      if(data.hasMore!==true)break;
-      page++;
-    } while(page<=totalPages);
-    return {headers,rows:mapRows(headers,rows,sheetName),sheetName,updatedAt:''};
+    let offset=0;
+    for(let guard=0;guard<2000;guard++){
+      const page=await DXDataSets.call('readProjected',{sheetName,columns:selected.columns,offset});
+      if(!Array.isArray(page.rows))throw new Error(sheetName+': invalid projected result.');
+      rows.push(...page.rows);
+      if(!page.hasMore) return {headers:selected.headers,rows:mapRows(selected.headers,rows,sheetName),sheetName,updatedAt:''};
+      const next=Number(page.nextOffset);
+      if(!Number.isSafeInteger(next)||next<=offset)throw new Error(sheetName+': invalid Reader cursor.');
+      offset=next;
+    }
+    throw new Error(sheetName+': pagination limit exceeded.');
+  }
+  function load(source){
+    const sheetName=sheetFromSource(source);
+    if(!datasetCache.has(sheetName))datasetCache.set(sheetName,fetchSheet(sheetName).catch(err=>{datasetCache.delete(sheetName);throw err}));
+    return datasetCache.get(sheetName);
   }
   window.DXPolygonLoader={load};
 })();
