@@ -1,5 +1,5 @@
 {
-  "configVersion": 585,
+  "configVersion": 586,
   "minEngineVersion": "13.0.0",
   "app": {
     "name": "Digiexpress",
@@ -511,7 +511,7 @@
       },
       "enabled": true,
       "minHostVersion": "13.0.5",
-      "iconImage": "icons/apps/time-distance-dashboard.webp?v=585"
+      "iconImage": "icons/apps/time-distance-dashboard.webp?v=586"
     },
     {
       "id": "mid-mile-ride-analysis",
@@ -529,7 +529,7 @@
       },
       "enabled": true,
       "minHostVersion": "13.0.5",
-      "iconImage": "icons/apps/mid-mile-ride-analysis.webp?v=585"
+      "iconImage": "icons/apps/mid-mile-ride-analysis.webp?v=586"
     },
     {
       "id": "page-scraper",
