@@ -49,13 +49,28 @@
       return {name,coordinates:parseCoordinates(r[coordI]),dcId:dcI>=0?r[dcI]:'',stateId:stateI>=0?r[stateI]:'',iata:iataI>=0?r[iataI]:'',district:districtI>=0?r[districtI]:'',natureId,submitType:submitI>=0?r[submitI]:'',active:activeI>=0?r[activeI]:1,timeScope:''};
     }).filter(r=>r.name&&r.coordinates.length);
   }
+  // Public DataSets Reader is independent of the user's Google Sheets permissions.
+  // Never fall back to sheets.readRows/GViz: those return 401/403 for users without
+  // direct spreadsheet access. All requests flow through the existing Host bridge.
   async function load(source){
     const sheetName=sheetFromSource(source);
-    if(!globalThis.DigiExpressPlatform?.call)throw new Error('DigiExpress Host bridge is unavailable. Reload the extension page and try again.');
-    const response=await DigiExpressPlatform.call('sheets.readRows',{spreadsheetId:DATASETS_SPREADSHEET_ID,sheetName,limit:100000});
-    const data=response?.result||response;
-    if(!data||!Array.isArray(data.headers)||!Array.isArray(data.rows))throw new Error(`${sheetName}: Google Sheets dataset could not be loaded.`);
-    return {headers:data.headers,rows:mapRows(data.headers,data.rows,sheetName),sheetName,updatedAt:data.updatedAt||''};
+    if(!globalThis.DXDataSets?.call)throw new Error('DataSets Reader bridge is unavailable. Reload DigiExpress and try again.');
+    const headers=[];
+    const rows=[];
+    const pageSize=50;
+    let page=1,totalPages=1;
+    do {
+      const data=await DXDataSets.call('readPage',{sheetName,page,pageSize});
+      if(!Array.isArray(data?.headers)||!Array.isArray(data?.rows))throw new Error(sheetName+': invalid Reader page '+page);
+      if(page===1)headers.push(...data.headers);
+      else if(JSON.stringify(data.headers)!==JSON.stringify(headers))throw new Error(sheetName+': columns changed during pagination.');
+      rows.push(...data.rows);
+      totalPages=Math.max(1,Number(data.totalPages)||1);
+      if(page>Math.max(totalPages,10000))throw new Error(sheetName+': pagination limit exceeded.');
+      if(data.hasMore!==true)break;
+      page++;
+    } while(page<=totalPages);
+    return {headers,rows:mapRows(headers,rows,sheetName),sheetName,updatedAt:''};
   }
   window.DXPolygonLoader={load};
 })();
