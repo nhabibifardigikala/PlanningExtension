@@ -1,11 +1,11 @@
 {
-  "configVersion": 584,
+  "configVersion": 585,
   "minEngineVersion": "13.0.0",
   "app": {
     "name": "Digiexpress",
-    "subtitle": "Planning Suite · Config 584",
+    "subtitle": "Planning Suite · Config 585",
     "logoUrl": "icons/logo.png?v=518",
-    "configVersion": 584
+    "configVersion": 585
   },
   "theme": "theme.json?v=518",
   "settings": "settings.json?v=581",
@@ -511,32 +511,7 @@
       },
       "enabled": true,
       "minHostVersion": "13.0.5",
-      "iconSvgLayers": [
-        {
-          "path": "M6 27L16 16L24 22L36 10L40 14L24 29L16 23L10 30Z",
-          "fill": "#18B6AC"
-        },
-        {
-          "path": "M6 34H42V38H6Z",
-          "fill": "#64748B"
-        },
-        {
-          "path": "M28 28A12 12 0 1 1 28 4A12 12 0 0 1 28 28Z",
-          "fill": "#315BD6"
-        },
-        {
-          "path": "M28 8A8 8 0 1 0 28 24A8 8 0 0 0 28 8Z",
-          "fill": "#FFFFFF"
-        },
-        {
-          "path": "M27 10H29V16L33 18L32 20L27 17Z",
-          "fill": "#315BD6"
-        },
-        {
-          "path": "M6 30A3 3 0 1 1 12 30A3 3 0 0 1 6 30ZM21 25A3 3 0 1 1 27 25A3 3 0 0 1 21 25Z",
-          "fill": "#18B6AC"
-        }
-      ]
+      "iconImage": "icons/apps/time-distance-dashboard.webp?v=585"
     },
     {
       "id": "mid-mile-ride-analysis",
@@ -554,46 +529,7 @@
       },
       "enabled": true,
       "minHostVersion": "13.0.5",
-      "iconSvgLayers": [
-        {
-          "path": "M8 36H40",
-          "fill": "none",
-          "stroke": "#64748b",
-          "strokeWidth": 2.5,
-          "strokeLinecap": "round"
-        },
-        {
-          "path": "M9 31L18 23L24 27L38 12",
-          "fill": "none",
-          "stroke": "#10b6ad",
-          "strokeWidth": 3.5,
-          "strokeLinecap": "round",
-          "strokeLinejoin": "round"
-        },
-        {
-          "path": "M33 12L38 12L38 17",
-          "fill": "none",
-          "stroke": "#10b6ad",
-          "strokeWidth": 2.5,
-          "strokeLinecap": "round",
-          "strokeLinejoin": "round"
-        },
-        {
-          "path": "M15 14A8 8 0 1 0 15 30A8 8 0 1 0 15 14",
-          "fill": "#315bd6"
-        },
-        {
-          "path": "M15 17V22L19 24",
-          "fill": "none",
-          "stroke": "#fff",
-          "strokeWidth": 2,
-          "strokeLinecap": "round",
-          "strokeLinejoin": "round"
-        }
-      ],
-      "iconSvgPath": "M6 38H42V41H6ZM7 32L18 21L26 25L40 11L43 14L26 30L18 26L10 35Z M10 13a8 8 0 1 0 16 0a8 8 0 0 0-16 0m8-5v5l4 2",
-      "iconTextOverlay": "MM",
-      "iconTextOverlaySize": 11
+      "iconImage": "icons/apps/mid-mile-ride-analysis.webp?v=585"
     },
     {
       "id": "page-scraper",
