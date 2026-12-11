@@ -1,11 +1,11 @@
 {
-  "configVersion": 588,
+  "configVersion": 589,
   "minEngineVersion": "13.0.0",
   "app": {
     "name": "Digiexpress",
-    "subtitle": "Planning Suite · Config 588",
+    "subtitle": "Planning Suite · Config 589",
     "logoUrl": "icons/logo.png?v=518",
-    "configVersion": 588
+    "configVersion": 589
   },
   "theme": "theme.json?v=518",
   "settings": "settings.json?v=581",
