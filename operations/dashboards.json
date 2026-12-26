@@ -1,0 +1,14 @@
+{
+  "enabled": true,
+  "handler": "generic",
+  "requiresCredentials": false,
+  "description": "Search and open dashboards from the Dashboards tab of DataSets.",
+  "workflow": [],
+  "successMessage": "Ready.",
+  "runtimeContract": "stable-host-12",
+  "businessLogicOwner": "remote",
+  "output": {
+    "type": "internal"
+  },
+  "minHostVersion": "13.0.5"
+}

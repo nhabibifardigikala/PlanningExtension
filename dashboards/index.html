@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" dir="ltr" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dashboards</title>
+<style>
+:root{color-scheme:light;--bg:#f4f7fb;--card:#fff;--text:#192d47;--muted:#64748b;--line:#e2e8f0;--head:#f1f5f9;--hover:#f3f7ff;--accent:#245ac6;--accentbg:#edf3ff;--error:#9f1239;--errorbg:#fff1f2;--focus:#2563eb}
+html[data-theme=dark]{color-scheme:dark;--bg:#0b1224;--card:#141e34;--text:#eef3ff;--muted:#a4b1c8;--line:#2a3751;--head:#1a2841;--hover:#1b2a46;--accent:#a5c5ff;--accentbg:#22365b;--error:#fecdd3;--errorbg:#442032;--focus:#8cb6ff}
+*{box-sizing:border-box}html,body{margin:0;height:100%;min-width:0}
+body{background:var(--bg);color:var(--text);font:14px/1.5 "Gilroy Medium","Gilroy","Yekan Bakh FaNum",Tahoma,"Segoe UI",Arial,sans-serif}
+button,input{font:inherit}button{cursor:pointer}button:disabled{cursor:wait;opacity:.65}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+main{height:100%;display:flex;flex-direction:column;max-width:1320px;margin:auto;padding:20px;gap:16px;min-height:0}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:25px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.3px}
+.sub{margin:5px 0 0;color:var(--muted);font-size:12px}
+.source{font-size:12px;color:var(--accent);text-decoration:none;white-space:nowrap}
+.panel{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:0 4px 18px #172b4008}
+.toolbar{padding:14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.search{display:flex;align-items:center;gap:8px;flex:1 1 180px;min-width:0;padding:0 11px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--muted)}
+.search:focus-within{border-color:var(--focus)}
+.search input{min-width:0;width:100%;height:40px;border:0;background:transparent;color:var(--text);outline:none}
+.search input:focus-visible{outline:none}
+.search svg,.refresh svg{width:17px;height:17px;flex:none}
+.refresh{display:flex;align-items:center;gap:7px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text);padding:9px 13px;white-space:nowrap}
+.refresh:hover{background:var(--hover)}
+.meta{padding:9px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;color:var(--muted);font-size:12px}
+#notice{padding:10px 14px;background:var(--errorbg);color:var(--error);font-size:13px;overflow-wrap:anywhere}#notice[hidden]{display:none}
+.table-wrap{overflow:auto;flex:1;min-height:0}
+table{width:100%;min-width:560px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+th,td{text-align:left;padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-wrap}
+th{position:sticky;top:0;z-index:1;padding:0;background:var(--head);font-size:12px;color:var(--muted)}
+th button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:4px;background:transparent;border:0;padding:12px 14px;color:inherit;text-align:left;font-weight:700}
+th button:hover{color:var(--accent)}
+th[aria-sort=ascending],th[aria-sort=descending]{color:var(--accent)}
+td:first-child{font-weight:600}
+td a{color:var(--accent);text-decoration:none;display:inline;overflow-wrap:anywhere;font-size:12px}
+td a:hover{text-decoration:underline}td a .out{display:inline-block;margin-left:5px;font-size:14px}
+tbody tr:hover{background:var(--hover)}
+.empty{padding:40px 16px;text-align:center;color:var(--muted);font-weight:400!important}
+.invalid{color:var(--muted);font-size:12px}
+@media(max-width:600px){main{padding:12px;gap:10px}h1{font-size:21px}.toolbar{padding:10px;gap:8px}th,td{padding:10px}th button{padding:10px}table{min-width:510px}.meta{padding:8px 10px}}
+@media(prefers-reduced-motion:no-preference){.refresh[aria-busy=true] svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}}
+</style>
+</head>
+<body>
+<main>
+<header><div><h1>Dashboards</h1><p class="sub">Google Sheets directory</p></div><a class="source" href="https://docs.google.com/spreadsheets/d/1eOeX-rXyNycXAyCYCHlH8UgW-NkyQ4IsbBOG0iQaB7k/edit?gid=963028618#gid=963028618" target="_blank" rel="noopener noreferrer">Open source sheet ↗</a></header>
+<section class="panel" aria-label="Dashboard directory">
+<div class="toolbar"><label class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg><input id="search" type="search" placeholder="Search dashboards…" aria-label="Search dashboards" autocomplete="off"></label>
+<button class="refresh" id="refresh" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14-5L3 9m0-6v6h6m-5 4a8 8 0 0 0 14 5l3-3m0 6v-6h-6"/></svg> <span id="refreshText">Refresh</span></button></div>
+<div class="meta" role="status" aria-live="polite"><span id="count">Loading dashboards…</span><span id="updated"></span></div>
+<div id="notice" role="alert" hidden></div>
+<div class="table-wrap" tabindex="0" aria-label="Scrollable dashboard table">
+<table aria-label="Dashboards"><colgroup><col style="width:27%"><col style="width:35%"><col style="width:38%"></colgroup>
+<thead><tr><th scope="col" aria-sort="none"><button type="button" data-sort="name">Name <span aria-hidden="true">↕</span></button></th><th scope="col" aria-sort="none"><button type="button" data-sort="link">Link <span aria-hidden="true">↕</span></button></th><th scope="col" aria-sort="none"><button type="button" data-sort="description">Description <span aria-hidden="true">↕</span></button></th></tr></thead>
+<tbody id="rows"></tbody></table></div></section></main>
+<script src="../ui/platform-client.js?v=513"></script>
+<script src="../network-overview/datasets-client.js?v=574"></script>
+<script src="../ui/theme-bridge.js?v=513"></script>
+<script src="app.js?v=590"></script>
+</body></html>

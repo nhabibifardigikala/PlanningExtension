@@ -79,6 +79,15 @@ html[data-theme="dark"] #pmRoleFrameDark{display:block!important;color-scheme:da
 html:has(#operationView.active #operationInputs [data-field-wrap="__pmRoleAssignmentEmbedded"]),body:has(#operationView.active #operationInputs [data-field-wrap="__pmRoleAssignmentEmbedded"]){height:100%;overflow:hidden}
 .app-shell:has(#operationView.active #operationInputs [data-field-wrap="__pmRoleAssignmentEmbedded"]){height:100vh;min-height:0;overflow:hidden;display:flex;flex-direction:column}
 #operationView.active:has(#operationInputs [data-field-wrap="__pmRoleAssignmentEmbedded"]){display:flex;flex:1 1 auto;min-height:0;overflow:hidden;flex-direction:column}
+
+/* v590: Dashboards — lazy, access-checked directory view. */
+#dashboardsEmbedded{display:none;width:100%;min-width:0;overflow:hidden;border:1px solid var(--border);border-radius:14px;background:var(--card)}
+#dashboardsEmbedded iframe{display:block;width:100%;height:100%;border:0;background:transparent}
+#operationView:has(#operationInputs [data-field-wrap="__dashboardsEmbedded"]) #dashboardsEmbedded{display:block!important;flex:1 1 0;height:0;min-height:0;margin-top:8px}
+#operationView:has(#operationInputs [data-field-wrap="__dashboardsEmbedded"]) > .settings-card,
+#operationView:has(#operationInputs [data-field-wrap="__dashboardsEmbedded"]) > .section-heading,
+#operationView:has(#operationInputs [data-field-wrap="__dashboardsEmbedded"]) #capacityStats{display:none!important}
+#operationView.active:has(#operationInputs [data-field-wrap="__dashboardsEmbedded"]){display:flex;flex-direction:column;height:calc(100vh - 108px);min-height:0!important;overflow:hidden}
 </style>
 <link rel="stylesheet" href="design-system.css?v=493">
 <style id="dx-app-inline">
@@ -970,6 +979,7 @@ html:has(#operationView.active #operationInputs [data-field-wrap="__ganjeFollowU
       <section id="timeStudyEmbedded" class="time-study-embedded" aria-label="Time Study"><iframe id="timeStudyFrame" title="Time Study" src="https://nhabibifardigikala.github.io/PlanningExtension/time-study/index.html?v=492" loading="lazy"></iframe></section>
       <section id="ganjeFollowUpEmbedded" class="ganje-follow-up-embedded" aria-label="GANJE Follow-up"><iframe id="ganjeFollowUpFrameLight" class="ganje-follow-up-theme-frame" title="GANJE Follow-up" src="https://nhabibifardigikala.github.io/PlanningExtension/ganje-follow-up/index.html?v=514&theme=light" loading="lazy"></iframe><iframe id="ganjeFollowUpFrameDark" class="ganje-follow-up-theme-frame" title="GANJE Follow-up" src="https://nhabibifardigikala.github.io/PlanningExtension/ganje-follow-up/index.html?v=514&theme=dark" loading="lazy"></iframe></section>
       <section id="dropCloseCapacityEmbedded" class="drop-close-capacity-embedded" aria-label="Drop Close Capacity"><iframe title="Drop Close Capacity" src="https://nhabibifardigikala.github.io/PlanningExtension/drop-close-capacity/index.html?v=577" loading="lazy"></iframe></section>
+      <section id="dashboardsEmbedded" aria-label="Dashboards"><iframe id="dashboardsFrame" title="Dashboards" src="about:blank"></iframe></section>
       <section id="hubCoveragePolygonsEmbedded" class="map-operation-embedded" aria-label="Hub Coverage Polygons"><iframe title="Hub Coverage Polygons" src="https://nhabibifardigikala.github.io/PlanningExtension/hub-coverage-polygons/index.html?v=508" loading="lazy"></iframe></section>
       <section id="coveragePolygonsEmbedded" class="map-operation-embedded" aria-label="Coverage Polygons"><iframe title="Coverage Polygons" src="https://nhabibifardigikala.github.io/PlanningExtension/coverage-polygons/index.html?v=588" loading="lazy"></iframe></section>
       <section id="pointDistributionEmbedded" class="map-operation-embedded" aria-label="Point Distribution"><iframe title="Point Distribution" src="https://nhabibifardigikala.github.io/PlanningExtension/point-distribution/index.html?v=492" loading="lazy"></iframe></section>
@@ -1294,6 +1304,17 @@ function showView(view, options={}) {
   currentViewName = view;
   if(options.syncHash!==false)updateUrlState(view);
   if (view !== 'operation') { setOperationStatus(''); }
+  const dashboardsFrame=document.getElementById('dashboardsFrame');
+  if(dashboardsFrame){
+    const target=view==='operation'&&currentOperation?.id==='dashboards';
+    if(target&&dashboardsFrame.getAttribute('src')==='about:blank'){
+      const url=new URL('https://nhabibifardigikala.github.io/PlanningExtension/dashboards/index.html?v=590');
+      url.searchParams.set('theme',selectedTheme==='dark'?'dark':'light');
+      dashboardsFrame.src=url.href;
+    }else if(!target&&dashboardsFrame.getAttribute('src')!=='about:blank'){
+      dashboardsFrame.src='about:blank';
+    }
+  }
 }
 function goBackView(){
   const target = viewHistory.pop() || 'home';
@@ -2028,6 +2049,7 @@ async function openOperationById(opId,subId=''){
     return true;
   }
   await assertOperationHostCompatibility(catalogOp);
+  if(catalogOp.id==='dashboards') await checkOperationAccess(catalogOp.id);
   if(String(catalogOp.id)==='authenticator'){
     setStatus('Loading secure Authenticator…');
     const loaded=await chrome.runtime.sendMessage({type:'GET_REMOTE_OPERATION',op:catalogOp.id});
