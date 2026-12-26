@@ -28,19 +28,19 @@ h1{font-size:25px;line-height:1.2;margin:0;font-weight:700;letter-spacing:-.3px}
 .meta{padding:9px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;color:var(--muted);font-size:12px}
 #notice{padding:10px 14px;background:var(--errorbg);color:var(--error);font-size:13px;overflow-wrap:anywhere}#notice[hidden]{display:none}
 .table-wrap{overflow:auto;flex:1;min-height:0}
-table{width:100%;min-width:560px;table-layout:fixed;border-collapse:separate;border-spacing:0}
+table{width:100%;min-width:420px;table-layout:fixed;border-collapse:separate;border-spacing:0}
 th,td{text-align:left;padding:12px 14px;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-wrap}
 th{position:sticky;top:0;z-index:1;padding:0;background:var(--head);font-size:12px;color:var(--muted)}
 th button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:4px;background:transparent;border:0;padding:12px 14px;color:inherit;text-align:left;font-weight:700}
 th button:hover{color:var(--accent)}
 th[aria-sort=ascending],th[aria-sort=descending]{color:var(--accent)}
 td:first-child{font-weight:600}
-td a{color:var(--accent);text-decoration:none;display:inline;overflow-wrap:anywhere;font-size:12px}
-td a:hover{text-decoration:underline}td a .out{display:inline-block;margin-left:5px;font-size:14px}
+.open-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;min-width:72px;padding:6px 11px;border-radius:7px;border:1px solid var(--line);background:var(--accentbg);color:var(--accent);font-size:12px;font-weight:700;line-height:1.5;text-decoration:none;transition:background-color .15s,border-color .15s}
+.open-link:hover{background:var(--hover);border-color:var(--accent)}.open-link .out{font-size:14px;line-height:1}
 tbody tr:hover{background:var(--hover)}
 .empty{padding:40px 16px;text-align:center;color:var(--muted);font-weight:400!important}
 .invalid{color:var(--muted);font-size:12px}
-@media(max-width:600px){main{padding:12px;gap:10px}h1{font-size:21px}.toolbar{padding:10px;gap:8px}th,td{padding:10px}th button{padding:10px}table{min-width:510px}.meta{padding:8px 10px}}
+@media(max-width:600px){main{padding:12px;gap:10px}h1{font-size:21px}.toolbar{padding:10px;gap:8px}th,td{padding:10px}th button{padding:10px}table{min-width:340px}.meta{padding:8px 10px}}
 @media(prefers-reduced-motion:no-preference){.refresh[aria-busy=true] svg{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}}
 </style>
 </head>
@@ -53,11 +53,11 @@ tbody tr:hover{background:var(--hover)}
 <div class="meta" role="status" aria-live="polite"><span id="count">Loading dashboards…</span><span id="updated"></span></div>
 <div id="notice" role="alert" hidden></div>
 <div class="table-wrap" tabindex="0" aria-label="Scrollable dashboard table">
-<table aria-label="Dashboards"><colgroup><col style="width:27%"><col style="width:35%"><col style="width:38%"></colgroup>
+<table aria-label="Dashboards"><colgroup><col style="width:32%"><col style="width:104px"><col></colgroup>
 <thead><tr><th scope="col" aria-sort="none"><button type="button" data-sort="name">Name <span aria-hidden="true">↕</span></button></th><th scope="col" aria-sort="none"><button type="button" data-sort="link">Link <span aria-hidden="true">↕</span></button></th><th scope="col" aria-sort="none"><button type="button" data-sort="description">Description <span aria-hidden="true">↕</span></button></th></tr></thead>
 <tbody id="rows"></tbody></table></div></section></main>
 <script src="../ui/platform-client.js?v=513"></script>
 <script src="../network-overview/datasets-client.js?v=574"></script>
 <script src="../ui/theme-bridge.js?v=513"></script>
-<script src="app.js?v=590"></script>
+<script src="app.js?v=592"></script>
 </body></html>

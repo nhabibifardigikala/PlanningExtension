@@ -1308,7 +1308,7 @@ function showView(view, options={}) {
   if(dashboardsFrame){
     const target=view==='operation'&&currentOperation?.id==='dashboards';
     if(target&&dashboardsFrame.getAttribute('src')==='about:blank'){
-      const url=new URL('https://nhabibifardigikala.github.io/PlanningExtension/dashboards/index.html?v=590');
+      const url=new URL('https://nhabibifardigikala.github.io/PlanningExtension/dashboards/index.html?v=592');
       url.searchParams.set('theme',selectedTheme==='dark'?'dark':'light');
       dashboardsFrame.src=url.href;
     }else if(!target&&dashboardsFrame.getAttribute('src')!=='about:blank'){

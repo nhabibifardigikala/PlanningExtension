@@ -67,10 +67,10 @@
         const link=document.createElement('td');
         const href=safeLink(row.link);
         if (href) {
-          const a=document.createElement('a'); a.href=href; a.target='_blank'; a.rel='noopener noreferrer'; a.textContent=row.link;
+          const a=document.createElement('a'); a.href=href; a.target='_blank'; a.rel='noopener noreferrer'; a.className='open-link'; a.textContent='Open'; a.setAttribute('aria-label',row.name?'Open '+row.name+' in a new tab':'Open dashboard in a new tab');
           const out=document.createElement('span'); out.className='out'; out.setAttribute('aria-hidden','true'); out.textContent='↗'; a.append(out); link.append(a);
         } else {
-          link.className='invalid'; link.textContent=row.link||'—'; if(row.link)link.title='Link must be a valid HTTP or HTTPS URL';
+          link.className='invalid'; link.textContent=row.link?'Invalid link':'—'; if(row.link)link.title='Link must be a valid HTTP or HTTPS URL';
         }
         const desc=document.createElement('td'); desc.dir='auto'; desc.textContent=row.description||'—';
         tr.append(name,link,desc); frag.append(tr);
